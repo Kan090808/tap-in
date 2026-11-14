@@ -976,3 +976,170 @@ test('deleting a schedule asks first and returns to People', async () => {
   assert.equal(a.run('calls[0]'), 'adminDeleteScheduleGroup');
   assert.equal(a.run('state.adminView'), 'employees');
 });
+
+
+// ---------- Payroll, Attendance, Calendar and messages ----------
+test('an admin message shows as a toast that clears itself, and errors stay longer', () => {
+  const a = app();
+  const timers = [];
+  a.context.window.setTimeout = (fn, ms) => { timers.push([fn, ms]); return timers.length; };
+  a.run('setAdminResult("Schedule saved", false)');
+  const toast = a.elements.get('toast');
+  assert.equal(toast.textContent, 'Schedule saved');
+  assert.equal(toast.hidden, false);
+  assert.equal(timers.at(-1)[1], 3500);
+  timers.at(-1)[0]();
+  assert.equal(toast.hidden, true);
+  a.run('setAdminResult("Could not save", true)');
+  assert.equal(toast.hidden, false);
+  assert.equal(timers.at(-1)[1], 7000);
+  a.run('setAdminResult("", false)');
+  assert.equal(toast.hidden, false, 'clearing the result does not wipe a toast the admin is reading');
+});
+
+test('each payroll day gets the most important label first', () => {
+  const a = app();
+  const status = day => a.context.JSON.stringify(a.run(`payrollDayStatus(${JSON.stringify(day)},"2026-10-20")`));
+  const label = day => JSON.parse(status(day)).label;
+  assert.equal(label({ date: '2026-10-05', warnings: ['Missing clock-out for the shift started at 09:00'], absenceDays: 1 }), 'Missing clock-out');
+  assert.equal(label({ date: '2026-10-05', warnings: ['Punch conflict'] }), 'Needs review');
+  assert.equal(label({ date: '2026-10-05', absenceDays: 1 }), 'Absent');
+  assert.equal(label({ date: '2026-10-05', absenceDays: 0.5, workedHours: 4 }), 'Half day absent');
+  assert.equal(label({ date: '2026-10-05', leaveHours: 4, workedHours: 4 }), 'Leave');
+  assert.equal(label({ date: '2026-10-05', overtimeHours: 2, workedHours: 10 }), 'Overtime');
+  assert.equal(label({ date: '2026-10-05', workedHours: 8 }), 'Worked');
+  assert.equal(label({ date: '2026-10-04' }), 'Day off');
+  assert.equal(label({ date: '2026-10-25' }), 'Upcoming');
+});
+
+const payrollReport = () => ({
+  summary: { netPay: 5350, baseSalary: 5200, overtimePay: 200, absenceDeduction: 100, payAdjustment: 50, workedHours: 80.5, overtimeHours: 3, leaveHours: 4, absenceDays: 0.5 },
+  days: [
+    { date: '2026-10-05', scheduledHours: 8, workedHours: 8, leaveHours: 0, overtimeHours: 0, absenceDays: 0, punches: [{ time: '09:00', punchType: 'in' }, { time: '18:00', punchType: 'out', corrected: true }], warnings: [] },
+    { date: '2026-10-06', scheduledHours: 8, workedHours: 0, absenceDays: 0, punches: [{ time: '09:00', punchType: 'in' }], warnings: ['Missing clock-out for the shift started at 09:00'] },
+    { date: '2026-10-07', scheduledHours: 8, workedHours: 10, overtimeHours: 2, overtimePay: 150, payAdjustment: 25, punches: [], warnings: [] },
+  ],
+});
+
+test('the payroll report leads with net pay and then lists the month day by day', () => {
+  const a = app();
+  a.context.__report = payrollReport();
+  a.run('renderPayrollReport(__report,{employeeId:"e1",name:"Alex",year:2026,month:10})');
+  const summary = texts(a.elements.get('payroll-summary')).join('|');
+  assert.match(summary, /Alex · October 2026/);
+  assert.match(summary, /Net pay/);
+  assert.match(summary, /MYR 5,350\.00/);
+  assert.match(summary, /Base salary.*MYR 5,200\.00/);
+  assert.match(summary, /Deductions.*MYR -100\.00/);
+  assert.match(summary, /80\.5 h worked · 3\.0 h overtime · 4\.0 h leave · 0\.5 absent days/);
+  assert.match(summary, /1 day needs review/);
+  const days = a.elements.get('payroll-records').children;
+  assert.equal(days.length, 3);
+  assert.deepEqual(days.map(day => day.children[0].children[2].textContent), ['Worked', 'Missing clock-out', 'Overtime']);
+  assert.match(texts(days[0]).join('|'), /09:00 in · 18:00 out \(correction\)/);
+  assert.match(texts(days[2]).join('|'), /Overtime.*2\.0 h · MYR 150\.00/s);
+  assert.match(texts(days[2]).join('|'), /Pay adjustment.*MYR 25\.00/s);
+});
+
+test('adjusting a day opens the adjustment form for that day and employee', () => {
+  const a = app();
+  a.context.__report = payrollReport();
+  a.run('var opened=[];openPayrollAdjustment=(day,employeeId,year,month)=>opened.push([day.date,employeeId,year,month]);renderPayrollReport(__report,{employeeId:"e1",name:"Alex",year:2026,month:10})');
+  const adjust = findButton(a.elements.get('payroll-records').children[1], 'Adjust day');
+  click(adjust);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.run('opened[0]'))), ['2026-10-06', 'e1', 2026, 10]);
+});
+
+test('loading Payroll renders the chosen employee and month', async () => {
+  const a = app();
+  a.elements.set('payroll-employee', { value: 'e1', innerHTML: '' });
+  a.context.__report = payrollReport();
+  a.run('var calls=[];postToBackend=async p=>{calls.push(p);return p.action==="adminGetEmployees"?{employees:[{employeeId:"e1",name:"Alex"}]}:{report:__report}}');
+  a.context.document.getElementById('payroll-month').value = '2026-10';
+  await a.run('loadPayroll()');
+  assert.deepEqual([a.run('calls[1].employeeId'), a.run('calls[1].year'), a.run('calls[1].month')], ['e1', 2026, 10]);
+  assert.match(texts(a.elements.get('payroll-summary')).join('|'), /Alex · October 2026/);
+  a.elements.get('payroll-employee').value = '';
+  await a.run('loadPayroll()');
+  assert.match(texts(a.elements.get('payroll-summary')).join('|'), /Choose an employee/);
+});
+
+test('Attendance lists each punch with where it happened and a map link when there is one', () => {
+  const a = app();
+  a.context.__logs = [
+    { employeeName: 'Alex', punchType: 'in', timestamp: '2026-10-06T01:00:00.000Z', locationStatus: 'Office', latitude: 3.139, longitude: 101.6869, deviceUUID: 'd1', ipAddress: '1.2.3.4' },
+    { employeeName: 'Sam', punchType: 'out', timestamp: '2026-10-06T09:00:00.000Z', locationStatus: 'Correction', latitude: '', longitude: '', deviceUUID: '', ipAddress: '' },
+  ];
+  a.run('renderLogs(__logs)');
+  const rows = a.elements.get('logs-list').children;
+  assert.equal(rows.length, 2);
+  assert.match(texts(rows[0]).join('|'), /Alex.*Office.*Clock in · 6 Oct 2026/s);
+  const link = everyNode(rows[0]).find(node => node.className === 'log-map');
+  assert.match(link.href, /^https:\/\/www\.google\.com\/maps\?q=3\.139%2C101\.6869$/);
+  assert.equal(link.rel, 'noopener noreferrer');
+  assert.equal(everyNode(rows[1]).some(node => node.className === 'log-map'), false);
+  assert.equal(a.elements.get('logs-empty').hidden, true);
+  a.run('renderLogs([])');
+  assert.equal(a.elements.get('logs-empty').hidden, false);
+});
+
+test('a map link is only made for coordinates that exist and are on Earth', () => {
+  const a = app();
+  for (const [lat, lon] of [['', ''], [null, null], [91, 0], [0, 181], ['x', 1]]) assert.equal(a.run(`mapLinkNode(${JSON.stringify(lat)},${JSON.stringify(lon)})`), null);
+  assert.ok(a.run('mapLinkNode(0,0)'), 'zero is a real coordinate');
+});
+
+test('tapping a calendar day opens that day on Today, and today itself follows the clock', () => {
+  const a = app();
+  a.run('state.sessionRole="admin";localToday=()=>"2026-10-24";refreshRequestsBadge=async()=>{};setAdminToken("t");loadAdminToday=async()=>{}');
+  a.run('openTodayFor("2026-10-27")');
+  assert.equal(a.run('state.adminView'), 'today');
+  assert.equal(a.run('state.todayDate'), '2026-10-27');
+  a.run('openTodayFor("2026-10-24")');
+  assert.equal(a.run('state.todayDate'), '', 'an empty date means follow the current day');
+});
+
+test('the admin sign-in screen stands alone: no top bar and no stage', () => {
+  const a = app();
+  a.run('showPortalLogin("admin",{status:"Admin session expired",result:"Admin session expired",isError:true})');
+  assert.equal(a.elements.get('portal-login').hidden, false);
+  assert.equal(a.elements.get('admin-topbar').hidden, true);
+  assert.equal(a.elements.get('stage').hidden, true);
+  assert.equal(a.context.document.body.dataset.view, 'admin');
+  assert.equal(a.elements.get('portal-status').textContent, 'Admin session expired');
+  assert.equal(a.elements.get('portal-result').textContent, 'Admin session expired');
+});
+
+test('the admin sign-in button shows progress instead of changing its words', () => {
+  const a = app();
+  a.run('setAdminLoginBusy(true)');
+  assert.equal(a.elements.get('login-btn').disabled, true);
+  assert.equal(a.elements.get('login-btn')['aria-busy'], 'true');
+  a.run('setAdminLoginBusy(false)');
+  assert.equal(a.elements.get('login-btn').disabled, false);
+  assert.equal('aria-busy' in a.elements.get('login-btn'), false);
+});
+
+test('the admin top bar appears only once an admin is signed in', () => {
+  const a = app();
+  a.run('state.sessionRole="admin";updateTopbar()');
+  assert.equal(a.elements.get('admin-topbar').hidden, false);
+  a.run('state.sessionRole="";state.activeRoleTab="admin";updateTopbar()');
+  assert.equal(a.elements.get('admin-topbar').hidden, true);
+});
+
+test('the employee menu offers a way to the admin sign-in without putting it on the main screen', () => {
+  const html = fs.readFileSync('web/index.html', 'utf8');
+  const menu = html.slice(html.indexOf('id="menu-panel"'), html.indexOf('id="menu-panel"') + 1500);
+  assert.match(menu, /<a id="menu-admin-link" class="menu-item" href="\.\/index\.html\?role=admin">Admin sign-in<\/a>/);
+  const stage = html.slice(html.indexOf('id="stage"'), html.indexOf('id="portal-login"'));
+  assert.equal((stage.match(/role=admin/g) || []).length, 1, 'the menu link is the only admin link on the employee screens');
+});
+
+test('the admin sign-in offers a way back to the employee clock-in screen', () => {
+  const html = fs.readFileSync('web/index.html', 'utf8');
+  const login = html.slice(html.indexOf('id="portal-login"'), html.indexOf('id="employee-shell"'));
+  assert.match(login, /<a id="employee-link" href="\.\/index\.html">Employee\? Go to your clock-in screen<\/a>/);
+  assert.equal((login.match(/<a /g) || []).length, 1, 'one quiet link, not a role switcher');
+  assert.equal(/role=admin/.test(login), false, 'the way back must not carry the admin role');
+});

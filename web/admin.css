@@ -619,3 +619,74 @@ tbody tr:hover {
 #admin-shell .person-form .result:empty, #admin-shell .person-form .result[role="alert"]:empty { display: none; }
 #admin-shell .person-section .schedule-day label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 #admin-shell .person-section .schedule-day { align-items: start; }
+
+/* ---------- Messages ---------- */
+#admin-shell .status-card { display: none; }
+.toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 60; max-width: min(92vw, 480px); padding: 13px 18px; border-radius: 14px; background: #173e35; box-shadow: 0 12px 32px #0f2d2640; color: #edf7f3; font-size: 15px; font-weight: 600; line-height: 1.4; text-align: center; transform: translateX(-50%); overflow-wrap: anywhere; }
+.toast.is-error { background: #8f2d1d; color: #fff; }
+.toast[hidden] { display: none; }
+@media (min-width: 761px) { .toast { bottom: 28px; } }
+
+/* ---------- Payroll ---------- */
+#admin-shell .admin-payroll { grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
+#admin-shell .payroll-controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto; gap: 10px; align-items: end; }
+#admin-shell .payroll-field { display: grid; gap: 6px; }
+#admin-shell .payroll-summary { display: grid; gap: 14px; }
+#admin-shell .payroll-who { margin: 0; font-size: 15px; font-weight: 650; color: #64766b; }
+#admin-shell .payroll-net-label { margin: 6px 0 -8px; font-size: 14px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #77867b; }
+#admin-shell h2.payroll-net { margin: 0; font-size: clamp(44px, 13vw, 80px); font-weight: 800; letter-spacing: -.055em; line-height: 1; overflow-wrap: anywhere; color: #1d4a3b; }
+#admin-shell .payroll-lines { display: grid; gap: 0; margin: 0; }
+#admin-shell .payroll-line { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; border-bottom: 1px solid #e8eee8; font-size: 15px; }
+#admin-shell .payroll-line dt { color: #64766b; }
+#admin-shell .payroll-line dd { margin: 0; font-weight: 650; color: #223e33; text-align: right; overflow-wrap: anywhere; }
+#admin-shell .payroll-stats { margin: 0; font-size: 14px; color: #64766b; }
+#admin-shell .payroll-review { margin: 0; padding: 12px 14px; border-radius: 12px; background: #fff1d3; color: #88601b; font-size: 14px; font-weight: 600; }
+#admin-shell .payroll-days { display: grid; gap: 0; border: 1px solid #e3e9e4; border-radius: 16px; background: #fff; overflow: hidden; }
+#admin-shell .payroll-days:empty { display: none; }
+#admin-shell .payroll-day + .payroll-day { border-top: 1px solid #e8eee8; }
+#admin-shell .payroll-day-summary { display: grid; grid-template-columns: minmax(0, 1.1fr) auto auto; gap: 12px; align-items: center; min-height: 56px; padding: 10px 16px; cursor: pointer; list-style: none; }
+#admin-shell .payroll-day-summary::-webkit-details-marker { display: none; }
+#admin-shell .payroll-day[open] { background: #fbfcfa; }
+#admin-shell .payroll-day-date { font-size: 15px; font-weight: 700; color: #223e33; }
+#admin-shell .payroll-day-hours { font-size: 14px; color: #64766b; font-variant-numeric: tabular-nums; }
+#admin-shell .payroll-day .payroll-lines { padding: 0 16px; }
+#admin-shell .payroll-day > button { margin: 12px 16px 16px; }
+#admin-shell .status-badge.tone-ok { background: #e3f1e7; color: #2a7145; }
+#admin-shell .status-badge.tone-accent { background: #e0efe9; color: #17624e; }
+#admin-shell .status-badge.tone-info { background: #e5edf8; color: #2d5a8f; }
+#admin-shell .status-badge.tone-warn { background: #fff1d3; color: #88601b; }
+#admin-shell .status-badge.tone-bad { background: #f9e8e4; color: #a04d3b; }
+#admin-shell .status-badge.tone-quiet { background: #f0f3f0; color: #7c897e; }
+#admin-shell .payroll-audit { display: grid; gap: 12px; }
+@media (max-width: 760px) {
+  #admin-shell .payroll-controls { grid-template-columns: 1fr 1fr; }
+  #admin-shell .payroll-controls .ghost-btn { grid-column: 1 / -1; }
+  #admin-shell .payroll-day-summary { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+  #admin-shell .payroll-day-hours { grid-column: 1; }
+  #admin-shell .payroll-day-summary .status-badge { grid-column: 2; grid-row: 1 / span 2; }
+}
+
+/* ---------- Attendance ---------- */
+#admin-shell .admin-logs { grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+#admin-shell .logs-toolbar { display: flex; gap: 10px; }
+#admin-shell .logs-toolbar select { flex: 1 1 auto; }
+#admin-shell .logs-list { margin: 0; padding: 0; list-style: none; border: 1px solid #e3e9e4; border-radius: 16px; background: #fff; overflow: hidden; }
+#admin-shell .logs-list:empty { display: none; }
+#admin-shell .log-item { display: grid; gap: 4px; padding: 14px 16px; }
+#admin-shell .log-item + .log-item { border-top: 1px solid #e8eee8; }
+#admin-shell .log-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#admin-shell .log-name { font-size: 16px; font-weight: 700; color: #223e33; }
+#admin-shell .log-where { padding: 2px 10px; border-radius: 999px; background: #e3f1e7; color: #2a7145; font-size: 12px; font-weight: 700; }
+#admin-shell .log-what { margin: 0; font-size: 14px; color: #345547; font-weight: 600; }
+#admin-shell .log-map { justify-self: start; font-size: 13px; color: #245a49; font-weight: 600; }
+#admin-shell .log-details { font-size: 13px; color: #77867b; }
+#admin-shell .log-details summary { min-height: 32px; cursor: pointer; color: #245a49; font-weight: 600; }
+#admin-shell .log-details p { margin: 2px 0; overflow-wrap: anywhere; }
+
+/* ---------- Calendar ---------- */
+#admin-shell .cal-day[data-date] { cursor: pointer; }
+#admin-shell .cal-day[data-date]:hover { background: #e6eee7; }
+#admin-shell .cal-day[data-date]:focus-visible { outline: 2px solid #245a49; outline-offset: -2px; }
+#admin-shell .cal-leave-count { display: block; margin-top: 4px; padding: 2px 4px; border-radius: 8px; background: #fff1d3; color: #88601b; font-size: 11px; font-weight: 700; text-align: center; }
+#admin-shell #admin-calendar-panel .cal-nav-actions { width: 100%; }
+#admin-shell #admin-calendar-panel .cal-nav-actions select { flex: 1 1 auto; }

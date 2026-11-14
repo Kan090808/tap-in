@@ -61,6 +61,7 @@
                 </div>
                 <button id="menu-install-btn" class="menu-item" type="button" hidden>Add to Home Screen</button>
                 <p id="menu-install-hint" class="install-hint" hidden></p>
+                <a id="menu-admin-link" class="menu-item" href="./index.html?role=admin">Admin sign-in</a>
                 <button id="menu-logout-btn" class="menu-item" type="button" hidden>Log out</button>
               </div>
             </div>
@@ -134,27 +135,31 @@
         </div>
       </div>
 
-      <section id="portal-login" class="portal-card" hidden>
-        <p class="label">Admin</p>
-        <h2 class="portal-title">Sign in</h2>
-        <section id="admin-login-panel" class="portal-panel">
-          <p class="portal-copy">Admins sign in with a username and password to manage attendance and employees.</p>
-          <form id="login-form" class="admin-form">
-            <label>
-              Username
-              <input id="username-input" type="text" autocomplete="username" required />
-            </label>
-            <label>
-              Password
-              <input id="password-input" type="password" autocomplete="current-password" required />
-            </label>
-            <button id="login-btn" type="submit" class="primary-btn">Sign in as admin</button>
-          </form>
-        </section>
-
-        <div class="portal-feedback">
-          <p id="portal-status" class="status">Sign in as an admin</p>
-          <p id="portal-result" class="result"></p>
+      <section id="portal-login" class="admin-login" hidden>
+        <div class="admin-login-inner">
+          <header class="stage-bar">
+            <h1 class="brand-wordmark" aria-label="TapIn">tap<span>in</span></h1>
+          </header>
+          <section id="admin-login-panel" class="admin-login-panel">
+            <div class="state-copy">
+              <p class="state-name">Admin</p>
+              <h2 class="state-headline">Sign in</h2>
+              <p id="portal-status" class="state-detail" role="status">Sign in as an admin</p>
+            </div>
+            <form id="login-form" class="stage-actions">
+              <label class="field"><span>Username</span>
+                <input id="username-input" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+              </label>
+              <label class="field"><span>Password</span>
+                <input id="password-input" type="password" autocomplete="current-password" required />
+              </label>
+              <p id="portal-result" class="stage-error" role="alert"></p>
+              <button id="login-btn" type="submit" class="punch-btn">Sign in</button>
+              <nav class="stage-links" aria-label="Other sign-in">
+                <a id="employee-link" href="./index.html">Employee? Go to your clock-in screen</a>
+              </nav>
+            </form>
+          </section>
         </div>
       </section>
 
@@ -344,33 +349,18 @@
           </form>
         </section>
 
-        <section id="admin-logs-panel" class="admin-card" hidden>
-          <div class="log-tools">
-            <h2>Attendance</h2>
-            <div class="log-actions">
-              <select id="limit-select">
-                <option value="20">Latest 20</option>
-                <option value="50" selected>Latest 50</option>
-                <option value="100">Latest 100</option>
-                <option value="200">Latest 200</option>
-              </select>
-              <button id="reload-logs-btn" type="button" class="ghost-btn">Refresh</button>
-            </div>
+        <section id="admin-logs-panel" class="admin-logs" hidden>
+          <div class="logs-toolbar">
+            <select id="limit-select" aria-label="How many to show">
+              <option value="20">Latest 20</option>
+              <option value="50" selected>Latest 50</option>
+              <option value="100">Latest 100</option>
+              <option value="200">Latest 200</option>
+            </select>
+            <button id="reload-logs-btn" type="button" class="ghost-btn">Refresh</button>
           </div>
-
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Employee</th>
-                  <th>Time</th>
-                  <th>Location</th>
-                  <th>Details</th>
-                </tr>
-              </thead>
-              <tbody id="logs-body"></tbody>
-            </table>
-          </div>
+          <ul id="logs-list" class="logs-list"></ul>
+          <p id="logs-empty" class="requests-empty" hidden>No attendance yet.</p>
         </section>
 
         <section id="admin-requests-panel" class="admin-requests" hidden>
@@ -431,8 +421,15 @@
           </section>
         </section>
 
-        <section id="admin-payroll-panel" class="admin-card" hidden>
-          <h2>Payroll</h2><div class="log-actions payroll-filters"><select id="payroll-employee" aria-label="Employee"></select><input id="payroll-month" type="month" aria-label="Month" /><button id="payroll-load" class="ghost-btn" type="button">Load</button><button id="payroll-export" class="primary-btn" type="button">Export CSV</button></div><div id="payroll-summary"></div><div id="payroll-records" class="table-wrap"></div><div id="payroll-audit" class="table-wrap"></div>
+        <section id="admin-payroll-panel" class="admin-payroll" hidden>
+          <div class="payroll-controls">
+            <label class="payroll-field"><span>Employee</span><select id="payroll-employee"></select></label>
+            <label class="payroll-field"><span>Month</span><input id="payroll-month" type="month" /></label>
+            <button id="payroll-export" class="ghost-btn" type="button">Export CSV</button>
+          </div>
+          <div id="payroll-summary" class="payroll-summary"></div>
+          <div id="payroll-records" class="payroll-days"></div>
+          <div id="payroll-audit" class="payroll-audit"></div>
         </section>
 
         <section class="admin-card status-card">
@@ -464,6 +461,7 @@
         </dialog>
       </section>
     </main>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
     <script src="./config.js" defer></script>
     <script src="./demo-runtime.js" defer></script>

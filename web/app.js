@@ -147,7 +147,6 @@ const ui = {
   leaveSheetNameInput: document.getElementById("leave-sheet-name-input"),
   reloadLogsBtn: document.getElementById("reload-logs-btn"),
   limitSelect: document.getElementById("limit-select"),
-  logsBody: document.getElementById("logs-body"),
   adminCalPrev: document.getElementById("admin-cal-prev"),
   adminCalNext: document.getElementById("admin-cal-next"),
   adminCalYearSel: document.getElementById("admin-cal-year"),
@@ -158,6 +157,9 @@ const ui = {
 };
 Object.assign(ui, {
   adminTodayPanel: document.getElementById("admin-today-panel"),
+  toast: document.getElementById("toast"),
+  logsList: document.getElementById("logs-list"),
+  logsEmpty: document.getElementById("logs-empty"),
   adminRequestsPanel: document.getElementById("admin-requests-panel"),
   adminPersonPanel: document.getElementById("admin-person-panel"),
   adminScheduleEditPanel: document.getElementById("admin-schedule-edit-panel"),
@@ -333,6 +335,19 @@ function setAdminStatus(text) {
 
 function setAdminResult(text, isError) {
   setFeedback(ui.adminResult, text, isError);
+  if (text) showToast(text, isError);
+}
+
+// A short message that stays on screen long enough to read, and is not wiped by the next screen load.
+let toastTimer = 0;
+function showToast(message, isError) {
+  const toast = ui.toast;
+  if (!toast || !message) return;
+  toast.textContent = String(message);
+  toast.classList.toggle("is-error", Boolean(isError));
+  toast.hidden = false;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(function () { toast.hidden = true; }, isError ? 7000 : 3500);
 }
 
 function setFeedback(element, text, isError) {
@@ -374,7 +389,8 @@ function setAdminLoginBusy(isBusy) {
     return;
   }
   ui.loginBtn.disabled = isBusy;
-  ui.loginBtn.textContent = isBusy ? "Signing in..." : "Sign in as admin";
+  if (isBusy) ui.loginBtn.setAttribute("aria-busy", "true");
+  else ui.loginBtn.removeAttribute("aria-busy");
 }
 
 function ensureBackendConfigured() {
@@ -565,7 +581,7 @@ function updateTopbar() {
   }
   const adminView = state.sessionRole === "admin" || (state.sessionRole === "" && state.activeRoleTab === "admin");
   document.body.dataset.view = adminView ? "admin" : "employee";
-  if (ui.adminTopbar) ui.adminTopbar.hidden = !adminView;
+  if (ui.adminTopbar) ui.adminTopbar.hidden = state.sessionRole !== "admin";
   if (ui.menuLogoutBtn) ui.menuLogoutBtn.hidden = state.sessionRole !== "employee";
 }
 
@@ -736,6 +752,7 @@ function showPortalLogin(role, options) {
     setStage(null);
     setPortalStatus(settings.status || "Sign in as an admin");
     setPortalResult(settings.result || "", Boolean(settings.isError));
+    if (ui.usernameInput && typeof ui.usernameInput.focus === "function") ui.usernameInput.focus();
     return;
   }
   if (ui.portalLogin) ui.portalLogin.hidden = true;
@@ -1453,7 +1470,7 @@ function buildCalendarHtml(year, month, dayContentFn) {
       String(month).padStart(2, "0") +
       "-" +
       String(day).padStart(2, "0");
-    html += '<div class="cal-day' + (dateStr === todayStr ? " today" : "") + '">';
+    html += '<div class="cal-day' + (dateStr === todayStr ? " today" : "") + '" data-date="' + dateStr + '">';
     html += '<div class="cal-day-num">' + day + "</div>";
     html += dayContentFn(dateStr);
     html += "</div>";
@@ -1771,28 +1788,34 @@ async function saveConfig() {
 }
 
 function renderLogs(logs) {
-  if (!ui.logsBody) {
-    return;
-  }
-  if (!logs.length) {
-    ui.logsBody.innerHTML = '<tr><td colspan="4">No attendance yet</td></tr>';
-    return;
-  }
-  ui.logsBody.innerHTML = logs
-    .map(function (item) {
-      return '<tr>' +
-        '<td class="record-main" data-label="Employee"><strong class="record-name">' + escapeHtml(item.employeeName) + '</strong><span class="record-subtitle">' + escapeHtml(item.punchType === "in" ? "Clock in" : item.punchType === "out" ? "Clock out" : "Punch") + '</span></td>' +
-        '<td data-label="Time">' + escapeHtml(adminDate(item.timestamp, true)) + '</td>' +
-        '<td data-label="Location"><div>' + escapeHtml(item.locationStatus) + '<span class="record-subtitle">' + mapLink(item.latitude, item.longitude) + '</span></div></td>' +
-        '<td data-label="Details">' + recordDetails([["Device ID", item.deviceUUID], ["IP address", item.ipAddress], ["Recorded at", item.timestamp]]) + '</td>' +
-      "</tr>";
-    })
-    .join("");
+  const list = ui.logsList;
+  if (!list) return;
+  list.replaceChildren();
+  logs.forEach(function (item) {
+    const row = todayEl("li", "log-item");
+    const top = todayEl("div", "log-top");
+    top.append(todayEl("span", "log-name", item.employeeName), todayEl("span", "log-where", item.locationStatus || "—"));
+    const what = todayEl("p", "log-what", (item.punchType === "in" ? "Clock in" : item.punchType === "out" ? "Clock out" : "Punch") + " · " + adminDate(item.timestamp, true));
+    row.append(top, what);
+    const place = mapLinkNode(item.latitude, item.longitude);
+    if (place) row.append(place);
+    const details = todayEl("details", "log-details");
+    details.append(todayEl("summary", "", "Details"), todayEl("p", "", "Device ID: " + auditValue(item.deviceUUID)), todayEl("p", "", "IP address: " + auditValue(item.ipAddress)), todayEl("p", "", "Recorded at: " + auditValue(item.timestamp)));
+    row.append(details);
+    list.append(row);
+  });
+  if (ui.logsEmpty) ui.logsEmpty.hidden = logs.length > 0;
 }
-function mapLink(latitude, longitude) {
+
+// A link that opens the punch location on a map, or nothing when the punch has no usable coordinates.
+function mapLinkNode(latitude, longitude) {
   const lat = Number(latitude), lon = Number(longitude);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180 || latitude === "" || longitude === "") return "—";
-  return '<a href="https://www.google.com/maps?q=' + encodeURIComponent(lat + "," + lon) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(lat + ", " + lon) + "</a>";
+  if (latitude === "" || longitude === "" || latitude == null || longitude == null || !Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  const link = todayEl("a", "log-map", "Open on map · " + lat + ", " + lon);
+  link.href = "https://www.google.com/maps?q=" + encodeURIComponent(lat + "," + lon);
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
 }
 
 async function loadLogs() {
@@ -1840,11 +1863,13 @@ async function loadAdminCalendar(propagateError) {
     const leavesByDate = data.leavesByDate || {};
     ui.adminCalWrap.innerHTML = buildCalendarHtml(adminCalYear, adminCalMonth, function (dateStr) {
       const names = leavesByDate[dateStr] || [];
-      return names
-        .map(function (name) {
-          return '<span class="cal-leave-badge">' + escapeHtml(name) + "</span>";
-        })
-        .join("");
+      return names.length ? '<span class="cal-leave-count" title="' + escapeHtml(names.join(", ")) + '">' + names.length + " off</span>" : "";
+    });
+    ui.adminCalWrap.querySelectorAll(".cal-day[data-date]").forEach(function (cell) {
+      const names = leavesByDate[cell.dataset.date] || [];
+      cell.tabIndex = 0;
+      cell.setAttribute("role", "button");
+      cell.setAttribute("aria-label", formatDayLabel(cell.dataset.date, "") + (names.length ? ": " + names.join(", ") + " on leave" : ""));
     });
     setAdminStatus("Calendar updated");
     setAdminResult("", false);
@@ -1939,6 +1964,12 @@ function bindAdminViewNavigation() {
   });
 }
 
+// Opens the Today screen on a given day, the way the calendar hands a tapped date over.
+function openTodayFor(date) {
+  state.todayDate = date === localToday() ? "" : date;
+  navigateAdmin("today");
+}
+
 function navigateAdmin(view) {
   if (ADMIN_VIEWS.indexOf(view) < 0) return;
   state.adminView = view;
@@ -1970,6 +2001,14 @@ function bindEvents() {
   if (scheduleCancel) scheduleCancel.addEventListener("click", function () { navigateAdmin("employees"); });
   if (ui.scheduleDeleteBtn) ui.scheduleDeleteBtn.addEventListener("click", function () { void deleteScheduleGroup(); });
   if (ui.addPersonBtn) ui.addPersonBtn.addEventListener("click", function () { openPerson(""); });
+  if (ui.adminCalWrap) {
+    const openDay = function (event) {
+      const cell = event.target.closest ? event.target.closest(".cal-day[data-date]") : null;
+      if (cell) openTodayFor(cell.dataset.date);
+    };
+    ui.adminCalWrap.addEventListener("click", openDay);
+    ui.adminCalWrap.addEventListener("keydown", function (event) { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openDay(event); } });
+  }
   if (ui.archivePersonBtn) ui.archivePersonBtn.addEventListener("click", function () { void archivePerson(); });
   const adminCorrectionForm=document.getElementById("admin-correction-form");
   if(adminCorrectionForm) adminCorrectionForm.addEventListener("submit", function(event) { event.preventDefault(); void submitAddPunch(adminCorrectionForm); });
@@ -1982,7 +2021,7 @@ function bindEvents() {
     const peopleChip = event.target.closest ? event.target.closest("[data-people-filter]") : null;
     if (peopleChip) setPeopleFilter(peopleChip.dataset.peopleFilter);
   });
-  const payrollLoad=document.getElementById("payroll-load");if(payrollLoad)payrollLoad.onclick=function(){void loadPayroll().catch(function(e){setAdminResult(e.message,true);});};
+  ["payroll-employee","payroll-month"].forEach(function(id){const field=document.getElementById(id);if(field)field.addEventListener("change",function(){void loadPayroll().catch(function(e){setAdminResult(e.message,true);});});});
   const payrollExport=document.getElementById("payroll-export");if(payrollExport)payrollExport.onclick=async function(){const employeeId=document.getElementById("payroll-employee").value;const parts=document.getElementById("payroll-month").value.split("-").map(Number);if(!employeeId||parts.length!==2)return;try{const data=await postToBackend({action:"adminExportMonthlyCsv",token:getAdminToken(),employeeId:employeeId,year:parts[0],month:parts[1]});const blob=new Blob([data.csv||""],{type:"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=data.fileName||"attendance.csv";a.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);}catch(e){setAdminResult(e.message,true);}};
   document.querySelectorAll("[data-copy-device-id]").forEach(function (button) {
     button.addEventListener("click", async function () {
@@ -3057,39 +3096,91 @@ async function savePayrollAdjustment() {
   finally{save.disabled=false;}
 }
 
+function payrollMoney(value) {
+  return "MYR " + Number(value || 0).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function payrollHours(value) {
+  return Number(value || 0).toFixed(1) + " h";
+}
+
+// One label per day, the most important thing about it first.
+function payrollDayStatus(day, today) {
+  const warnings = day.warnings || [];
+  if (warnings.some(function (warning) { return /Missing clock-out/.test(warning); })) return { label: "Missing clock-out", tone: "bad" };
+  if (warnings.length) return { label: "Needs review", tone: "warn" };
+  if (Number(day.absenceDays) >= 1) return { label: "Absent", tone: "bad" };
+  if (Number(day.absenceDays) > 0) return { label: "Half day absent", tone: "warn" };
+  if (Number(day.leaveHours) > 0) return { label: "Leave", tone: "info" };
+  if (Number(day.overtimeHours) > 0) return { label: "Overtime", tone: "accent" };
+  if (Number(day.workedHours) > 0) return { label: "Worked", tone: "ok" };
+  return { label: day.date > today ? "Upcoming" : "Day off", tone: "quiet" };
+}
+
+function payrollDate(date) {
+  return new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+function payrollLine(label, value) {
+  const row = todayEl("div", "payroll-line");
+  row.append(todayEl("dt", "", label), todayEl("dd", "", value));
+  return row;
+}
+
+function payrollDayRow(day, context) {
+  const details = todayEl("details", "payroll-day");
+  const status = payrollDayStatus(day, localToday());
+  const summary = todayEl("summary", "payroll-day-summary");
+  summary.append(todayEl("span", "payroll-day-date", payrollDate(day.date)), todayEl("span", "payroll-day-hours", payrollHours(day.workedHours)), todayEl("span", "status-badge tone-" + status.tone, status.label));
+  const list = todayEl("dl", "payroll-lines");
+  list.append(payrollLine("Scheduled", payrollHours(day.scheduledHours)), payrollLine("Worked", payrollHours(day.workedHours)));
+  if (Number(day.leaveHours) > 0) list.append(payrollLine("Leave", payrollHours(day.leaveHours) + (day.leaveType ? " · " + day.leaveType : "")));
+  if (Number(day.overtimeHours) > 0) list.append(payrollLine("Overtime", payrollHours(day.overtimeHours) + " · " + payrollMoney(day.overtimePay)));
+  if (Number(day.absenceDays) > 0) list.append(payrollLine("Absence", Number(day.absenceDays) + " day · " + payrollMoney(day.absenceDeduction)));
+  if (Number(day.payAdjustment)) list.append(payrollLine("Pay adjustment", payrollMoney(day.payAdjustment)));
+  list.append(payrollLine("Punches", (day.punches || []).map(function (punch) { return punch.time + " " + (punch.punchType || "punch") + (punch.corrected ? " (correction)" : ""); }).join(" · ") || "—"));
+  if ((day.warnings || []).length) list.append(payrollLine("Review", day.warnings.join(" · ")));
+  const adjust = todayEl("button", "ghost-btn", "Adjust day");
+  adjust.type = "button";
+  adjust.addEventListener("click", function () { openPayrollAdjustment(day, context.employeeId, context.year, context.month); });
+  details.append(summary, list, adjust);
+  return details;
+}
+
+// Pay first, then the month day by day; the full calculation is one tap away on each day.
+function renderPayrollReport(report, context) {
+  const summary = report.summary || {};
+  const box = document.getElementById("payroll-summary");
+  box.replaceChildren();
+  const monthLabel = new Date(context.year, context.month - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  const breakdown = todayEl("dl", "payroll-lines payroll-breakdown");
+  breakdown.append(payrollLine("Base salary", payrollMoney(summary.baseSalary)), payrollLine("Overtime pay", payrollMoney(summary.overtimePay)), payrollLine("Deductions", payrollMoney(-Math.abs(Number(summary.absenceDeduction || 0)))), payrollLine("Adjustments", payrollMoney(summary.payAdjustment)));
+  const stats = todayEl("p", "payroll-stats", [payrollHours(summary.workedHours) + " worked", payrollHours(summary.overtimeHours) + " overtime", payrollHours(summary.leaveHours) + " leave", Number(summary.absenceDays || 0) + " absent days"].join(" · "));
+  box.append(todayEl("p", "payroll-who", (context.name || "Employee") + " · " + monthLabel), todayEl("p", "payroll-net-label", "Net pay"), todayEl("h2", "payroll-net", payrollMoney(summary.netPay)), breakdown, stats);
+  const days = report.days || [];
+  const flagged = days.filter(function (day) { return (day.warnings || []).length; }).length;
+  if (flagged) box.append(todayEl("p", "payroll-review", flagged + (flagged === 1 ? " day needs" : " days need") + " review before this pay can be relied on."));
+  const wrap = document.getElementById("payroll-records");
+  wrap.replaceChildren();
+  days.forEach(function (day) { wrap.append(payrollDayRow(day, context)); });
+}
+
 async function loadPayroll() {
   const employeeData = await postToBackend({action:"adminGetEmployees",token:getAdminToken(),status:"all"});
   const select=document.getElementById("payroll-employee");
   const current=select.value; select.innerHTML=employeeOptions(employeeData.employees || []);select.value=current;
   const month=document.getElementById("payroll-month");if(!month.value)month.value=new Date().toISOString().slice(0,7);
-  if(!select.value){document.getElementById("payroll-summary").textContent="Select an employee";document.getElementById("payroll-records").replaceChildren();document.getElementById("payroll-audit").replaceChildren();return;}
+  const summary=document.getElementById("payroll-summary"), records=document.getElementById("payroll-records"), audit=document.getElementById("payroll-audit");
+  if(!select.value){summary.replaceChildren(todayEl("p","requests-empty","Choose an employee to see their pay."));records.replaceChildren();audit.replaceChildren();return;}
   const parts=month.value.split("-").map(Number);
-  document.getElementById("payroll-summary").textContent="Loading monthly records...";
-  document.getElementById("payroll-records").replaceChildren();document.getElementById("payroll-audit").replaceChildren();
+  summary.replaceChildren(todayEl("p","requests-empty","Loading monthly records..."));
+  records.replaceChildren();audit.replaceChildren();
   const data=await postToBackend({action:"adminGetMonthlyReport",token:getAdminToken(),employeeId:select.value,year:parts[0],month:parts[1]}).catch(function(error) {
-    document.getElementById("payroll-summary").textContent="Report unavailable. "+(error.message || "Could not load monthly records");
+    summary.replaceChildren(todayEl("p","requests-empty","Report unavailable. "+(error.message || "Could not load monthly records")));
     throw error;
   });
-  renderPayrollAudit(data.report || {});
-  const report=data.report||{};const summary=report.summary||{};
-  const money=function(value){return "MYR "+Number(value||0).toLocaleString("en-MY",{minimumFractionDigits:2,maximumFractionDigits:2});};
-  const hours=function(value){return Number(value||0).toFixed(1)+" h";};
-  document.getElementById("payroll-summary").innerHTML='<div class="payroll-metrics">'+[
-    ["Net pay",money(summary.netPay),true],["Worked",hours(summary.workedHours)],["Overtime",hours(summary.overtimeHours)]
-  ].map(function(metric){return '<div class="payroll-metric'+(metric[2]?' primary':'')+'"><span class="metric-label">'+escapeHtml(metric[0])+'</span><strong class="metric-value">'+escapeHtml(metric[1])+'</strong></div>';}).join("")+'</div><details class="record-details"><summary>Pay breakdown</summary>'+detailList([["Base salary",money(summary.baseSalary)],["Leave",hours(summary.leaveHours)],["Attendance credit",hours(summary.creditedHours)],["Overtime pay",money(summary.overtimePay)],["Absence",Number(summary.absenceDays||0)+" days"],["Deductions",money(summary.absenceDeduction)],["Adjustments",money(summary.payAdjustment)]])+'</details>';
-  const wrap=document.getElementById("payroll-records");wrap.replaceChildren();
-  const table=document.createElement("table");table.innerHTML="<thead><tr><th>Date</th><th>Hours</th><th>Leave</th><th>Actions</th></tr></thead>";
-  const body=table.createTBody();
-  (report.days||[]).forEach(function(day) {
-    const row=body.insertRow();
-    adminCell(row,"Date",undefined,"record-main").innerHTML='<strong class="record-name">'+escapeHtml(adminDate(day.date))+'</strong>'+recordDetails([["Overtime",hours(day.overtimeHours)],["Absence",Number(day.absenceDays||0)+" days"],["Overtime pay",money(day.overtimePay)],["Deduction",money(day.absenceDeduction)],["Pay adjustment",money(day.payAdjustment)],["Paid leave",hours(day.paidLeaveHours)],["Unpaid leave",hours(day.unpaidLeaveHours)],["Review",(day.warnings||[]).join(" · ")]]);
-    adminCell(row,"Hours",hours(day.workedHours));
-    adminCell(row,"Leave",hours(day.leaveHours));
-    const btn=document.createElement("button");btn.className="ghost-btn";btn.textContent="Adjust";
-    btn.onclick=function(){openPayrollAdjustment(day,select.value,parts[0],parts[1]);};
-    adminCell(row,"Actions",undefined,"record-actions").appendChild(btn);
-  });
-  const daily=document.createElement("details");daily.className="admin-editor";
-  const caption=document.createElement("summary");caption.textContent="Daily records · "+(report.days||[]).length;
-  daily.append(caption,table);wrap.appendChild(daily);
+  const person=(employeeData.employees || []).find(function(item){return item.employeeId===select.value;});
+  const report=data.report||{};
+  renderPayrollReport(report,{employeeId:select.value,name:person?person.name:"",year:parts[0],month:parts[1]});
+  renderPayrollAudit(report);
 }

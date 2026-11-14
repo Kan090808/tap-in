@@ -969,6 +969,12 @@ body[data-stage="working"] {
   background: #e1eee9;
 }
 
+a.menu-item {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 /* ---------- Employee sub-pages: Leave, Calendar, Correction ---------- */
 .subpage {
   width: 100%;
@@ -1020,4 +1026,63 @@ body[data-stage="working"] {
   .punch-btn[aria-busy="true"]::after {
     animation-duration: 2.4s;
   }
+}
+
+/* ---------- Admin sign-in: the same screen language as the employee side ---------- */
+.app:has(#portal-login:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  min-height: 100dvh;
+  padding: 0;
+}
+
+.app:has(#portal-login:not([hidden])) .demo-banner {
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid #e3c98f;
+  border-radius: 0;
+}
+
+.admin-login {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.admin-login-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: max(18px, env(safe-area-inset-top)) 22px max(22px, env(safe-area-inset-bottom));
+}
+
+.admin-login .brand-wordmark {
+  margin: 0;
+  color: currentColor;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.05em;
+}
+
+.admin-login .brand-wordmark span {
+  color: var(--primary);
+}
+
+.admin-login-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 28px;
+  padding-top: 6vh;
+}
+
+.admin-login .stage-error:empty {
+  display: none;
 }
