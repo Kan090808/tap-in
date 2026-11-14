@@ -14,14 +14,15 @@ function app() {
     return item;
   }
   const storage = new Map();
+  const selectorResults = {};
   const context = vm.createContext({console, URL, Date, Number, JSON, Math, setTimeout,clearTimeout, AbortController,
     window:{location:new URL('https://tapin.test/'),history:{replaceState(){}},TAPIN_CONFIG:{GAS_WEB_APP_URL:'https://gas.test/'},crypto:{randomUUID:()=> 'uuid'},requestAnimationFrame(){return 0;},setInterval(){return 1;},clearInterval(){},scrollTo(){},setTimeout(){return 1;},clearTimeout(){}},
-    document:{body:{dataset:{}},createElement:element,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},querySelector(){return null;},querySelectorAll(){return [];}},
+    document:{body:{dataset:{}},createElement:element,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},querySelector(){return null;},querySelectorAll(selector){return selectorResults[selector]||[];}},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}, sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},navigator:{userAgent:'test'}});
   vm.runInContext(fs.readFileSync('web/app.js','utf8').replace(/^bootstrap\(\);$/m,''),context);
   vm.runInContext('state.backendApiVersion=2',context);
   vm.runInContext('setEmployeeSession({deviceUUID:"uuid",token:"employee-token"});state.sessionRole="employee"',context);
-  return {context,elements,run:code=>vm.runInContext(code,context)};
+  return {context,elements,selectors:selectorResults,run:code=>vm.runInContext(code,context)};
 }
 
 const READY = 'getPublicIP=async()=>"1.2.3.4";getCurrentPosition=async()=>({coords:{latitude:1,longitude:1,accuracy:1}});fetchNetworkTimestamp=async()=>1;';
@@ -398,17 +399,6 @@ test('same-value historical salary correction explicitly uses terms endpoint onl
   assert.equal(payload.reason,'Verified old payslip');assert.equal(payload.scheduleGroupId,undefined);
 });
 
-test('editing an employee opens the collapsed editor with their current values',()=>{
-  const a=app();
-  a.run('employees=[{employeeId:"e1",name:"Alex",phone:"123",deviceUUID:"d1",scheduleGroupId:"mon-fri",monthlySalary:5200,status:"active"}];loadEmploymentTerms=async()=>{};renderEmployees()');
-  const row=a.elements.get('employees-body').children[0];
-  const edit=row.children.at(-1).children[0];
-  edit.listeners.click();
-  assert.equal(a.elements.get('employee-editor').open,true);
-  assert.equal(a.elements.get('employee-name-input').value,'Alex');
-  assert.equal(a.elements.get('employee-salary-input').value,5200);
-});
-
 test('one payroll adjustment form saves only supplied fields and keeps a reason',async()=>{
   const a=app();
   a.run('var calls=[];postToBackend=async p=>{calls.push(p);return {ok:true}};loadPayroll=async()=>{};openPayrollAdjustment({date:"2026-10-01",workedHours:8,absenceDays:0},"e1",2026,10)');
@@ -532,13 +522,15 @@ test('each admin destination shows its own panels, title and back arrow', () => 
     leaves: { panels: ['admin-requests-panel'], title: 'Requests', headerHidden: false, back: false },
     corrections: { panels: ['admin-requests-panel'], title: 'Requests', headerHidden: false, back: false },
     employees: { panels: ['admin-employees-panel', 'admin-schedules-panel'], title: 'People', headerHidden: false, back: false },
+    person: { panels: ['admin-person-panel'], title: 'Person', headerHidden: false, back: true },
+    'schedule-edit': { panels: ['admin-schedule-edit-panel'], title: 'Schedule', headerHidden: false, back: true },
     payroll: { panels: ['admin-payroll-panel'], title: 'Payroll', headerHidden: false, back: false },
     more: { panels: ['admin-more-panel'], title: 'More', headerHidden: false, back: false },
     logs: { panels: ['admin-logs-panel'], title: 'Attendance', headerHidden: false, back: true },
     calendar: { panels: ['admin-calendar-panel'], title: 'Calendar', headerHidden: false, back: true },
     config: { panels: ['admin-config-panel'], title: 'Settings', headerHidden: false, back: true },
   };
-  const allPanels = ['admin-today-panel', 'admin-more-panel', 'admin-employees-panel', 'admin-schedules-panel', 'admin-config-panel', 'admin-logs-panel', 'admin-requests-panel', 'admin-calendar-panel', 'admin-payroll-panel'];
+  const allPanels = ['admin-today-panel', 'admin-more-panel', 'admin-employees-panel', 'admin-person-panel', 'admin-schedule-edit-panel', 'admin-schedules-panel', 'admin-config-panel', 'admin-logs-panel', 'admin-requests-panel', 'admin-calendar-panel', 'admin-payroll-panel'];
   for (const [view, expected] of Object.entries(expectations)) {
     a.run(`state.adminView="${view}";renderAdminShell()`);
     for (const id of allPanels) assert.equal(a.elements.get(id).hidden, !expected.panels.includes(id), `${view}: ${id}`);
@@ -776,4 +768,211 @@ test('a punch the server rejects stays in the dialog with the reason', async () 
   await a.run('submitAddPunch(document.getElementById("admin-correction-form"))');
   assert.equal(a.context.document.getElementById('add-punch-dialog').open, true);
   assert.match(a.context.document.getElementById('add-punch-error').textContent, /16 hours/);
+});
+
+
+// ---------- People ----------
+const person = (overrides = {}) => ({ employeeId: 'e1', name: 'Alex Morgan', phone: '+60 12 345 6789', email: 'alex@example.com', deviceUUID: 'd1', scheduleGroupId: 'mon-fri', monthlySalary: 5200, status: 'active', ...overrides });
+
+function peopleApp(list, states = {}) {
+  const a = app();
+  a.context.__people = list;
+  a.context.__states = states;
+  a.run('state.sessionRole="admin";employees=__people;state.peopleStates=__states;refreshRequestsBadge=async()=>{};loadEmploymentTerms=async()=>{};setAdminToken("t")');
+  return a;
+}
+
+test('the People list shows each person with what they are doing now', () => {
+  const a = peopleApp([person(), person({ employeeId: 'e2', name: 'Sam' }), person({ employeeId: 'e3', name: 'Riley' }), person({ employeeId: 'e4', name: 'Old Hand', status: 'archived' }), person({ employeeId: 'e5', name: 'Pat', phone: '123', email: '' })], {
+    e1: { state: 'working', since: '2026-10-06T01:00:00.000Z' }, e2: { state: 'done' }, e3: { state: 'leave' },
+  });
+  a.run('renderPeople()');
+  const rows = a.elements.get('people-list').children.map(item => item.children[0]);
+  assert.deepEqual(rows.map(row => row.dataset.employeeId), ['e1', 'e2', 'e3', 'e4', 'e5']);
+  const details = rows.map(row => row.children[2].textContent);
+  assert.match(details[0], /^Working · since /);
+  assert.deepEqual(details.slice(1), ['Done for today', 'On leave', 'Archived', '123']);
+  assert.equal(rows[0].children[2].className, 'people-detail dot-working');
+  assert.equal(rows[3].children[2].className, 'people-detail dot-archived');
+  assert.equal(a.elements.get('people-empty').hidden, true);
+});
+
+test('an empty People list invites the admin to add someone', () => {
+  const a = peopleApp([]);
+  a.run('renderPeople()');
+  assert.equal(a.elements.get('people-empty').hidden, false);
+  assert.match(a.elements.get('people-empty').textContent, /Add the first one/);
+  a.run('state.peopleFilter="archived";renderPeople()');
+  assert.match(a.elements.get('people-empty').textContent, /No archived people/);
+});
+
+test('loading People pairs the list with live status and survives a failed status lookup', async () => {
+  const a = peopleApp([]);
+  a.run('scheduleGroups=[{groupId:"g"}];var calls=[];postToBackend=async p=>{calls.push(p.action+":"+(p.status||""));if(p.action==="adminGetEmployees")return {employees:[{employeeId:"e1",name:"Alex",status:"active"}]};throw new Error("status unavailable")}');
+  await a.run('loadEmployees()');
+  assert.deepEqual([...a.run('calls')], ['adminGetEmployees:active', 'adminGetToday:']);
+  assert.equal(a.elements.get('people-list').children.length, 1);
+  a.run('state.peopleFilter="archived";calls.length=0');
+  await a.run('loadEmployees()');
+  assert.deepEqual([...a.run('calls')], ['adminGetEmployees:archived'], 'archived people have no live status to fetch');
+});
+
+test('the People filter chips reload the list and ignore unknown values', async () => {
+  const a = peopleApp([]);
+  a.run('scheduleGroups=[{groupId:"g"}];var seen=[];postToBackend=async p=>{seen.push(p.status||p.action);return {employees:[],people:[]}}');
+  a.run('setPeopleFilter("all")');
+  await tick();
+  a.run('setPeopleFilter("bogus")');
+  await tick();
+  assert.equal(a.run('state.peopleFilter'), 'all');
+  assert.equal(a.run('seen[0]'), 'all');
+  assert.equal(a.run('seen.filter(x=>x==="all").length'), 1);
+});
+
+test("opening a person fills their page and an empty page adds someone new", () => {
+  const a = peopleApp([person()]);
+  a.run('openPerson("e1")');
+  assert.equal(a.run('state.adminView'), 'person');
+  assert.equal(a.elements.get('admin-page-title').textContent, 'Alex Morgan');
+  assert.equal(a.elements.get('employee-name-input').value, 'Alex Morgan');
+  assert.equal(a.elements.get('employee-salary-input').value, 5200);
+  assert.equal(a.elements.get('employee-device-input').value, 'd1');
+  assert.equal(a.elements.get('employee-schedule-input').value, 'mon-fri');
+  assert.equal(a.elements.get('save-employee-btn').textContent, 'Save changes');
+  assert.equal(a.elements.get('person-history').hidden, false);
+  assert.equal(a.elements.get('person-archive').hidden, false);
+  assert.equal(a.elements.get('person-fields').disabled, false);
+  a.run('openPerson("")');
+  assert.equal(a.elements.get('admin-page-title').textContent, 'New person');
+  assert.equal(a.elements.get('employee-id-input').value, '');
+  assert.equal(a.elements.get('save-employee-btn').textContent, 'Add person');
+  assert.equal(a.elements.get('person-history').hidden, true);
+  assert.equal(a.elements.get('person-archive').hidden, true);
+});
+
+test('the URL never points at a person page that would be empty after a reload', () => {
+  const a = peopleApp([person()]);
+  const seen = [];
+  a.context.window.history.replaceState = (_state, _title, url) => seen.push(new URL(url).searchParams.get('view'));
+  a.run('openPerson("e1")');
+  assert.deepEqual(seen, ['employees']);
+  a.context.window.location = new URL('https://tapin.test/?role=admin&view=person');
+  assert.equal(a.run('getAdminView()'), 'employees');
+  a.context.window.location = new URL('https://tapin.test/?role=admin&view=schedule-edit');
+  assert.equal(a.run('getAdminView()'), 'employees');
+});
+
+test("an archived person's profile is read-only and cannot be archived again", () => {
+  const a = peopleApp([person({ status: 'archived' })]);
+  a.run('openPerson("e1")');
+  assert.equal(a.elements.get('person-fields').disabled, true);
+  assert.equal(a.elements.get('save-employee-btn').hidden, true);
+  assert.equal(a.elements.get('person-archive').hidden, true);
+  assert.equal(a.elements.get('person-history').hidden, false);
+});
+
+test('archiving asks first, then sends the request and returns to the list', async () => {
+  const a = peopleApp([person()]);
+  a.run('var calls=[];postToBackend=async p=>{calls.push(p.action);return {}};openPerson("e1")');
+  a.context.window.confirm = () => false;
+  await a.run('archivePerson()');
+  assert.equal(a.run('calls.length'), 0);
+  assert.equal(a.run('state.adminView'), 'person');
+  a.context.window.confirm = message => { assert.match(message, /Archive "Alex Morgan"/); return true; };
+  await a.run('archivePerson()');
+  assert.equal(a.run('calls[0]'), 'adminDeleteEmployee');
+  assert.equal(a.run('state.adminView'), 'employees');
+});
+
+test('a person the server refuses to archive stays open with the reason', async () => {
+  const a = peopleApp([person()]);
+  a.run('postToBackend=async()=>{throw new Error("Employee not found")};openPerson("e1")');
+  a.context.window.confirm = () => true;
+  await a.run('archivePerson()');
+  assert.equal(a.run('state.adminView'), 'person');
+  assert.equal(a.elements.get('person-error').textContent, 'Employee not found');
+});
+
+test('a schedule that ends before it starts is shown as running into the next morning', () => {
+  const a = app();
+  assert.equal(a.run('scheduleDayText({weekday:1,start:"09:00",end:"18:00"})'), 'Mon 09:00–18:00');
+  assert.equal(a.run('scheduleDayText({weekday:5,start:"22:00",end:"06:00"})'), 'Fri 22:00–06:00 (+1)');
+  assert.equal(a.run('scheduleSummary({days:[{weekday:1,start:"22:00",end:"06:00"},{weekday:2,start:"22:00",end:"06:00"}]})'), 'Mon 22:00–06:00 (+1), Tue 22:00–06:00 (+1)');
+  assert.equal(a.run('scheduleSummary({days:[]})'), 'No working days');
+});
+
+function dayRow(weekday, { checked = true, start = '09:00', end = '18:00' } = {}) {
+  const parts = { '[data-weekday]': { checked, dataset: { weekday: String(weekday) } }, '[data-start]': { value: start }, '[data-end]': { value: end }, '.next-day-note': { hidden: true } };
+  return { parts, querySelector(selector) { return parts[selector]; } };
+}
+
+test('the schedule form warns when a day ends the next morning', () => {
+  const a = app();
+  const rows = [dayRow(1, { start: '22:00', end: '06:00' }), dayRow(2), dayRow(3, { checked: false, start: '22:00', end: '06:00' }), dayRow(4, { start: '09:00', end: '09:00' })];
+  a.selectors['#schedule-days .schedule-day'] = rows;
+  a.run('refreshNextDayNotes()');
+  assert.deepEqual(rows.map(row => row.parts['.next-day-note'].hidden), [false, true, true, false]);
+});
+
+test('editing a schedule fills its days, and only a custom schedule can be deleted', () => {
+  const a = app();
+  const rows = [1, 2, 3].map(weekday => dayRow(weekday));
+  a.selectors['#schedule-days .schedule-day'] = rows;
+  a.run('state.sessionRole="admin";refreshRequestsBadge=async()=>{};setAdminToken("t")');
+  a.context.__group = { groupId: 'night', name: 'Night team', days: [{ weekday: 1, start: '22:00', end: '06:00' }, { weekday: 3, start: '21:00', end: '05:00' }] };
+  a.run('openScheduleEdit(__group)');
+  assert.equal(a.run('state.adminView'), 'schedule-edit');
+  assert.equal(a.elements.get('admin-page-title').textContent, 'Night team');
+  assert.equal(a.elements.get('schedule-id').value, 'night');
+  assert.deepEqual(rows.map(row => row.parts['[data-weekday]'].checked), [true, false, true]);
+  assert.deepEqual([rows[0].parts['[data-start]'].value, rows[0].parts['[data-end]'].value], ['22:00', '06:00']);
+  assert.equal(a.elements.get('schedule-delete').hidden, false);
+  a.context.__default = { groupId: 'mon-fri', name: 'Monday–Friday', days: [] };
+  a.run('openScheduleEdit(__default)');
+  assert.equal(a.elements.get('schedule-delete').hidden, true);
+  a.run('openScheduleEdit(null)');
+  assert.equal(a.elements.get('admin-page-title').textContent, 'New schedule');
+  assert.equal(a.elements.get('schedule-delete').hidden, true);
+});
+
+test('saving a schedule sends the checked days including overnight ones, then returns to People', async () => {
+  const a = app();
+  a.selectors['#schedule-days .schedule-day'] = [dayRow(1, { start: '22:00', end: '06:00' }), dayRow(2, { checked: false })];
+  a.run('state.sessionRole="admin";var calls=[];postToBackend=async p=>{calls.push(p);return {groups:[]}};refreshRequestsBadge=async()=>{};setAdminToken("t");localToday=()=>"2026-10-24"');
+  a.context.document.getElementById('schedule-id').value = 'night';
+  a.context.document.getElementById('schedule-name').value = ' Night team ';
+  a.context.document.getElementById('schedule-terms-reason').value = 'New rota';
+  a.context.document.getElementById('schedule-effective').value = '2026-10-24';
+  a.context.document.getElementById('employee-salary-effective').value = '2026-10';
+  await a.run('submitScheduleForm()');
+  const sent = a.run('calls.find(p=>p.action==="adminSaveScheduleGroup")');
+  assert.equal(sent.name, 'Night team');
+  assert.equal(sent.groupId, 'night');
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.days)), [{ weekday: 1, start: '22:00', end: '06:00' }]);
+  assert.equal(a.run('state.adminView'), 'employees');
+});
+
+test('a schedule the server rejects stays open and says why', async () => {
+  const a = app();
+  a.selectors['#schedule-days .schedule-day'] = [dayRow(1, { start: '08:00', end: '02:00' })];
+  a.run('state.sessionRole="admin";postToBackend=async()=>{throw new Error("A scheduled shift cannot be longer than 16 hours")};setAdminToken("t");state.adminView="schedule-edit";localToday=()=>"2026-10-24"');
+  a.context.document.getElementById('schedule-terms-reason').value = 'Why';
+  a.context.document.getElementById('schedule-effective').value = '2026-10-24';
+  a.context.document.getElementById('employee-salary-effective').value = '2026-10';
+  await a.run('submitScheduleForm()');
+  assert.equal(a.run('state.adminView'), 'schedule-edit');
+  assert.match(a.elements.get('schedule-error').textContent, /16 hours/);
+});
+
+test('deleting a schedule asks first and returns to People', async () => {
+  const a = app();
+  a.run('state.sessionRole="admin";var calls=[];postToBackend=async p=>{calls.push(p.action);return {groups:[]}};refreshRequestsBadge=async()=>{};setAdminToken("t");state.adminView="schedule-edit"');
+  a.context.document.getElementById('schedule-id').value = 'night';
+  a.context.window.confirm = () => false;
+  await a.run('deleteScheduleGroup()');
+  assert.equal(a.run('calls.length'), 0);
+  a.context.window.confirm = () => true;
+  await a.run('deleteScheduleGroup()');
+  assert.equal(a.run('calls[0]'), 'adminDeleteScheduleGroup');
+  assert.equal(a.run('state.adminView'), 'employees');
 });

@@ -19,12 +19,15 @@ const OPEN_SHIFT_MAX_MS = 16 * 60 * 60 * 1000;
 const EMPLOYEE_MODES = ["punch", "leave", "calendar", "correction"];
 const SUBPAGE_TITLES = { leave: "Leave", calendar: "Calendar", correction: "Correction" };
 const EMPLOYEE_SESSION_ACTIONS = ["punch", "submitLeave", "employeeGetCalendar", "employeeGetLeaveRequests", "employeeCancelLeave", "employeeSubmitCorrection", "employeeGetCorrections", "employeeLogout"];
-const ADMIN_VIEWS = ["today", "employees", "config", "logs", "leaves", "calendar", "schedules", "corrections", "payroll", "more"];
+const ADMIN_VIEWS = ["today", "employees", "config", "logs", "leaves", "calendar", "schedules", "corrections", "payroll", "more", "person", "schedule-edit"];
+// Pages that need a record in memory cannot be deep-linked; reloading one lands on its list.
+const ADMIN_RECORD_VIEWS = { person: "employees", "schedule-edit": "employees" };
 // Which bottom-nav destination each view belongs to, and which panels a view shows.
-const ADMIN_VIEW_SECTION = { today: "today", leaves: "leaves", corrections: "leaves", employees: "employees", schedules: "employees", payroll: "payroll", more: "more", logs: "more", calendar: "more", config: "more" };
-const ADMIN_VIEW_PANELS = { today: ["today"], leaves: ["requests"], corrections: ["requests"], employees: ["employees", "schedules"], schedules: ["employees", "schedules"], payroll: ["payroll"], more: ["more"], logs: ["logs"], calendar: ["calendar"], config: ["config"] };
-const ADMIN_PAGE_TITLES = { today: "Today", leaves: "Requests", corrections: "Requests", employees: "People", schedules: "People", payroll: "Payroll", more: "More", logs: "Attendance", calendar: "Calendar", config: "Settings" };
-const ADMIN_BACK_VIEWS = ["logs", "calendar", "config"];
+const ADMIN_VIEW_SECTION = { today: "today", leaves: "leaves", corrections: "leaves", employees: "employees", schedules: "employees", payroll: "payroll", more: "more", logs: "more", calendar: "more", config: "more", person: "employees", "schedule-edit": "employees" };
+const ADMIN_VIEW_PANELS = { today: ["today"], leaves: ["requests"], corrections: ["requests"], employees: ["employees", "schedules"], schedules: ["employees", "schedules"], payroll: ["payroll"], more: ["more"], logs: ["logs"], calendar: ["calendar"], config: ["config"], person: ["person"], "schedule-edit": ["schedule-edit"] };
+const ADMIN_PAGE_TITLES = { today: "Today", leaves: "Requests", corrections: "Requests", employees: "People", schedules: "People", payroll: "Payroll", more: "More", logs: "Attendance", calendar: "Calendar", config: "Settings", person: "Person", "schedule-edit": "Schedule" };
+// Where the back arrow goes from each sub-page.
+const ADMIN_BACK_TARGETS = { logs: "more", calendar: "more", config: "more", person: "employees", "schedule-edit": "employees" };
 
 const state = {
   officeStaticIp: CONFIG.DEFAULT_OFFICE_STATIC_IP,
@@ -40,6 +43,9 @@ const state = {
   adminView: getAdminView(),
   punchBusy: false,
   shift: null,
+  peopleFilter: "active",
+  peopleStates: {},
+  personTitle: "",
   requestsFilter: "pending",
   requestRows: [],
   requestsCursor: "",
@@ -130,8 +136,6 @@ const ui = {
   employeeSalaryInput: document.getElementById("employee-salary-input"),
   saveEmployeeBtn: document.getElementById("save-employee-btn"),
   cancelEmployeeBtn: document.getElementById("cancel-employee-btn"),
-  reloadEmployeesBtn: document.getElementById("reload-employees-btn"),
-  employeesBody: document.getElementById("employees-body"),
   adminLogsPanel: document.getElementById("admin-logs-panel"),
   adminCalendarPanel: document.getElementById("admin-calendar-panel"),
   configForm: document.getElementById("config-form"),
@@ -155,6 +159,20 @@ const ui = {
 Object.assign(ui, {
   adminTodayPanel: document.getElementById("admin-today-panel"),
   adminRequestsPanel: document.getElementById("admin-requests-panel"),
+  adminPersonPanel: document.getElementById("admin-person-panel"),
+  adminScheduleEditPanel: document.getElementById("admin-schedule-edit-panel"),
+  peopleList: document.getElementById("people-list"),
+  peopleEmpty: document.getElementById("people-empty"),
+  addPersonBtn: document.getElementById("add-person-btn"),
+  personFields: document.getElementById("person-fields"),
+  personError: document.getElementById("person-error"),
+  personHistory: document.getElementById("person-history"),
+  personArchive: document.getElementById("person-archive"),
+  archivePersonBtn: document.getElementById("archive-person-btn"),
+  addScheduleBtn: document.getElementById("add-schedule-btn"),
+  scheduleDelete: document.getElementById("schedule-delete"),
+  scheduleDeleteBtn: document.getElementById("schedule-delete-btn"),
+  scheduleError: document.getElementById("schedule-error"),
   requestsList: document.getElementById("requests-list"),
   requestsEmpty: document.getElementById("requests-empty"),
   requestsLoadMore: document.getElementById("requests-load-more"),
@@ -200,6 +218,7 @@ function getEmployeeMode() {
 
 function getAdminView() {
   const view = (new URL(window.location.href).searchParams.get("view") || "today").trim().toLowerCase();
+  if (ADMIN_RECORD_VIEWS[view]) return ADMIN_RECORD_VIEWS[view];
   return ADMIN_VIEWS.indexOf(view) >= 0 ? view : "today";
 }
 
@@ -788,14 +807,23 @@ function renderAdminShell() {
   const shown = ADMIN_VIEW_PANELS[view];
   const panels = {
     today: ui.adminTodayPanel, more: ui.adminMorePanel, employees: ui.adminEmployeesPanel, config: ui.adminConfigPanel, logs: ui.adminLogsPanel,
-    requests: ui.adminRequestsPanel, calendar: ui.adminCalendarPanel, schedules: ui.adminSchedulesPanel, payroll: ui.adminPayrollPanel
+    requests: ui.adminRequestsPanel, calendar: ui.adminCalendarPanel, schedules: ui.adminSchedulesPanel, payroll: ui.adminPayrollPanel,
+    person: ui.adminPersonPanel, "schedule-edit": ui.adminScheduleEditPanel
   };
   Object.keys(panels).forEach(function (key) {
     if (panels[key]) panels[key].hidden = shown.indexOf(key) < 0;
   });
-  if (ui.adminPageTitle) ui.adminPageTitle.textContent = ADMIN_PAGE_TITLES[view];
+  if (ui.adminPageTitle) ui.adminPageTitle.textContent = (view === "person" || view === "schedule-edit") && state.personTitle ? state.personTitle : ADMIN_PAGE_TITLES[view];
   if (ui.adminPageHeader) ui.adminPageHeader.hidden = view === "today";
-  if (ui.adminBackLink) ui.adminBackLink.hidden = ADMIN_BACK_VIEWS.indexOf(view) < 0;
+  if (ui.adminBackLink) {
+    const target = ADMIN_BACK_TARGETS[view];
+    ui.adminBackLink.hidden = !target;
+    if (target) {
+      ui.adminBackLink.dataset.adminView = target;
+      ui.adminBackLink.href = "./index.html?role=admin&view=" + target;
+      ui.adminBackLink.setAttribute("aria-label", "Back to " + ADMIN_PAGE_TITLES[target]);
+    }
+  }
   syncTodayTimer();
 }
 
@@ -811,7 +839,7 @@ function updateUrlForAdminView(view) {
   const url = new URL(window.location.href);
   url.searchParams.delete("mode");
   url.searchParams.set("role", "admin");
-  url.searchParams.set("view", view);
+  url.searchParams.set("view", ADMIN_RECORD_VIEWS[view] || view);
   window.history.replaceState({}, "", url.toString());
 }
 
@@ -886,6 +914,8 @@ async function loadAdminView(view) {
   const loaders = {
     today: loadAdminToday,
     more: function () { return Promise.resolve(); },
+    person: function () { return Promise.resolve(); },
+    "schedule-edit": function () { return Promise.resolve(); },
     employees: function () { return Promise.all([loadEmployees(), loadSchedules()]); },
     config: loadConfig,
     logs: loadLogs,
@@ -1507,19 +1537,16 @@ function resetEmployeeForm() {
   if (!ui.employeeForm) return;
   ui.employeeForm.reset();
   ui.employeeIdInput.value = "";
-  ui.saveEmployeeBtn.textContent = "Add employee";
-  ui.cancelEmployeeBtn.hidden = true;
+  ui.saveEmployeeBtn.textContent = "Add person";
   if (ui.employeeScheduleInput) ui.employeeScheduleInput.value = "";
   initializeTermsDates();
   const history = document.getElementById("employment-terms-history");
   if (history) history.replaceChildren();
   const correction = document.getElementById("historical-terms-form");
   if (correction) correction.hidden = true;
-  const editor = document.getElementById("employee-editor");
-  if (editor) editor.open = false;
-  document.getElementById("employee-editor-title").textContent="Add employee";
   const historical = document.getElementById("historical-correction");
   if (historical) historical.hidden = true;
+  if (ui.personError) ui.personError.textContent = "";
 }
 
 function openAdminEditor(id) {
@@ -1591,81 +1618,115 @@ function termsChangeFields(salaryChanged, scheduleChanged, group) {
   return {salaryEffectiveDate:salaryEffectiveDate,scheduleEffectiveDate:scheduleEffectiveDate,effectiveDate:scheduleEffectiveDate,reason:reason,termsReason:reason,allowBackdate:backdated};
 }
 
-function renderEmployees() {
-  if (!ui.employeesBody) return;
-  ui.employeesBody.replaceChildren();
-  if (!employees.length) {
-    const row = ui.employeesBody.insertRow();
-    const cell = row.insertCell();
-    cell.colSpan = 4;
-    cell.textContent = "No employees yet";
-    return;
+const PEOPLE_STATE_LABELS = { done: "Done for today", leave: "On leave", notIn: "Not in yet", off: "Day off" };
+
+function personStateText(employee) {
+  if (employee.status === "archived") return "Archived";
+  const person = state.peopleStates[employee.employeeId];
+  if (!person) return [employee.phone, employee.email].filter(Boolean).join(" · ");
+  if (person.state === "working") {
+    const since = Date.parse(person.since);
+    return "Working" + (Number.isFinite(since) ? " · since " + formatMoment(since) : "");
   }
+  return PEOPLE_STATE_LABELS[person.state] || "";
+}
+
+function renderPeople() {
+  const list = ui.peopleList;
+  if (!list) return;
+  list.replaceChildren();
   employees.forEach(function (employee) {
-    const row = ui.employeesBody.insertRow();
-    const main = adminCell(row, "Name", undefined, "record-main");
-    main.innerHTML = '<strong class="record-name">' + escapeHtml(employee.name) + '</strong>' + recordDetails([
-      ["Device ID", employee.deviceUUID], ["Employee ID", employee.employeeId],
-      ["Archived", employee.archivedAt ? adminDate(employee.archivedAt, true) : "—"], ["Archived by", employee.archivedBy]
-    ]);
-    adminCell(row, "Contact", [employee.phone, employee.email].filter(Boolean).join(" · "));
-    adminCell(row, "Status").innerHTML = statusBadge(employee.status || "active");
-    const actions = adminCell(row, "Actions", undefined, "record-actions");
-    const edit = document.createElement("button");
-    edit.type = "button";
-    edit.className = "ghost-btn";
-    edit.textContent = "Edit";
-    edit.addEventListener("click", function () {
-      ui.employeeIdInput.value = employee.employeeId;
-      ui.employeeNameInput.value = employee.name || "";
-      ui.employeePhoneInput.value = employee.phone || "";
-      ui.employeeEmailInput.value = employee.email || "";
-      ui.employeeDeviceInput.value = employee.deviceUUID || "";
-      if (ui.employeeScheduleInput) ui.employeeScheduleInput.value = employee.scheduleGroupId || "";
-      if (ui.employeeSalaryInput) ui.employeeSalaryInput.value = employee.monthlySalary || "";
-      ui.saveEmployeeBtn.textContent = "Save changes";
-      ui.cancelEmployeeBtn.hidden = false;
-      openAdminEditor("employee-editor");
-      document.getElementById("employee-editor-title").textContent="Edit employee";
-      ui.employeeNameInput.focus();
-      document.getElementById("employee-salary-effective").value = "";
-      document.getElementById("employee-schedule-effective").value = "";
-      document.getElementById("employee-terms-reason").value = "";
-      initializeTermsDates();
-      void loadEmploymentTerms(employee.employeeId);
-    });
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "ghost-btn";
-    remove.textContent = "Archive";
-    remove.addEventListener("click", async function () {
-      if (!window.confirm('Archive "' + employee.name + '"? Employee access will stop. Historical reports remain available.')) return;
-      try {
-        setAdminStatus("Archiving employee...");
-        await postToBackend({ action: "adminDeleteEmployee", token: getAdminToken(), employeeId: employee.employeeId });
-        if (ui.employeeIdInput.value === employee.employeeId) resetEmployeeForm();
-        await loadEmployees();
-        setAdminStatus("Employee archived");
-        setAdminResult("Employee archived; historical reports remain available", false);
-      } catch (error) {
-        setAdminStatus("Could not archive employee");
-        setAdminResult(error.message || "Unknown error", true);
-      }
-    });
-    if (employee.status === "archived") {
-      const history = document.createElement("button"); history.className = "ghost-btn"; history.textContent = "History";
-      history.onclick = function () { void loadEmploymentTerms(employee.employeeId); };
-      actions.append(history);
-    } else actions.append(edit, remove);
+    const person = state.peopleStates[employee.employeeId];
+    const stateKey = employee.status === "archived" ? "archived" : person ? person.state : "unknown";
+    const row = todayEl("button", "people-row");
+    row.type = "button";
+    row.dataset.employeeId = employee.employeeId;
+    const avatar = todayEl("span", "today-avatar", String(employee.name || "?").trim().slice(0, 2).toUpperCase());
+    const name = todayEl("span", "people-name", employee.name);
+    const detail = todayEl("span", "people-detail dot-" + stateKey, personStateText(employee));
+    const chevron = todayEl("span", "people-chevron", "›");
+    chevron.setAttribute("aria-hidden", "true");
+    row.append(avatar, name, detail, chevron);
+    row.addEventListener("click", function () { openPerson(employee.employeeId); });
+    const item = todayEl("li", "people-item");
+    item.append(row);
+    list.append(item);
   });
+  if (ui.peopleEmpty) {
+    ui.peopleEmpty.hidden = employees.length > 0;
+    ui.peopleEmpty.textContent = employees.length ? "" : (state.peopleFilter === "archived" ? "No archived people." : "No people yet. Add the first one.");
+  }
+}
+
+function setPeopleFilter(filter) {
+  if (["active", "archived", "all"].indexOf(filter) < 0 || filter === state.peopleFilter) return;
+  state.peopleFilter = filter;
+  document.querySelectorAll("[data-people-filter]").forEach(function (chip) {
+    const active = chip.dataset.peopleFilter === filter;
+    chip.classList.toggle("active", active);
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  void loadEmployees().catch(function (error) { setAdminResult(error.message || "Could not load people", true); });
+}
+
+// A person's page is the same screen for adding and for editing; an archived person's profile is read-only.
+function openPerson(employeeId) {
+  const employee = employeeId ? employees.find(function (item) { return item.employeeId === employeeId; }) : null;
+  resetEmployeeForm();
+  const archived = Boolean(employee && employee.status === "archived");
+  state.personTitle = employee ? employee.name : "New person";
+  if (employee) {
+    ui.employeeIdInput.value = employee.employeeId;
+    ui.employeeNameInput.value = employee.name || "";
+    ui.employeePhoneInput.value = employee.phone || "";
+    ui.employeeEmailInput.value = employee.email || "";
+    ui.employeeDeviceInput.value = employee.deviceUUID || "";
+    if (ui.employeeScheduleInput) ui.employeeScheduleInput.value = employee.scheduleGroupId || "";
+    if (ui.employeeSalaryInput) ui.employeeSalaryInput.value = employee.monthlySalary || "";
+    document.getElementById("employee-salary-effective").value = "";
+    document.getElementById("employee-schedule-effective").value = "";
+    document.getElementById("employee-terms-reason").value = "";
+    initializeTermsDates();
+  }
+  ui.saveEmployeeBtn.textContent = employee ? "Save changes" : "Add person";
+  ui.saveEmployeeBtn.hidden = archived;
+  if (ui.personFields) ui.personFields.disabled = archived;
+  if (ui.personHistory) ui.personHistory.hidden = !employee;
+  if (ui.personArchive) ui.personArchive.hidden = !employee || archived;
+  navigateAdmin("person");
+  if (employee) void loadEmploymentTerms(employee.employeeId);
+  else if (ui.employeeNameInput) ui.employeeNameInput.focus();
+}
+
+async function archivePerson() {
+  const employee = employees.find(function (item) { return item.employeeId === ui.employeeIdInput.value; });
+  if (!employee) return;
+  if (!window.confirm('Archive "' + employee.name + '"? Employee access will stop. Historical reports remain available.')) return;
+  try {
+    await postToBackend({ action: "adminDeleteEmployee", token: getAdminToken(), employeeId: employee.employeeId });
+    navigateAdmin("employees");
+    setAdminResult(employee.name + " was archived. Historical reports remain available.", false);
+  } catch (error) {
+    if (ui.personError) ui.personError.textContent = error.message || "Could not archive this person";
+  }
 }
 
 async function loadEmployees() {
   if (!scheduleGroups.length) await loadSchedules();
-  const filter = document.getElementById("employee-status-filter");
-  const data = await postToBackend({ action: "adminGetEmployees", token: getAdminToken(), status:filter ? filter.value || "active" : "active" });
+  const data = await postToBackend({ action: "adminGetEmployees", token: getAdminToken(), status: state.peopleFilter });
   employees = data.employees || [];
-  renderEmployees();
+  state.peopleStates = {};
+  if (state.peopleFilter !== "archived") {
+    try {
+      const today = await postToBackend({ action: "adminGetToday", token: getAdminToken() });
+      const serverMs = Date.parse(today.serverTime);
+      if (Number.isFinite(serverMs)) state.serverOffsetMs = serverMs - Date.now();
+      (today.people || []).forEach(function (person) { state.peopleStates[person.employeeId] = person; });
+    } catch (_error) {
+      // Without live status the list still works; rows fall back to contact details.
+    }
+  }
+  renderPeople();
 }
 
 async function saveEmployee() {
@@ -1686,8 +1747,11 @@ async function saveEmployee() {
     ,monthlySalary: ui.employeeSalaryInput ? Number(ui.employeeSalaryInput.value) : 0
   }, terms));
   resetEmployeeForm();
-  await loadEmployees();
   return data;
+}
+
+function closePerson() {
+  navigateAdmin("employees");
 }
 
 async function saveConfig() {
@@ -1893,8 +1957,6 @@ function bindEvents() {
   initializeTermsDates();
   const historicalTerms = document.getElementById("historical-terms-form");
   if (historicalTerms) historicalTerms.addEventListener("submit", function(event) { event.preventDefault(); void saveHistoricalTerms(); });
-  const employeeFilter = document.getElementById("employee-status-filter");
-  if (employeeFilter) employeeFilter.onchange = function () { resetEmployeeForm(); void loadEmployees().catch(function (error) { setAdminResult(error.message, true); }); };
   bindAdminViewNavigation();
   if (ui.correctionForm) ui.correctionForm.addEventListener("submit", async function(event) {
     event.preventDefault();const value=document.getElementById("correction-time").value;
@@ -1902,8 +1964,13 @@ function bindEvents() {
     catch(error){setEmployeeResult(error.message||"Could not submit request",true);}
   });
   const scheduleForm=document.getElementById("schedule-form");
-  if(scheduleForm)scheduleForm.addEventListener("submit",async function(event){event.preventDefault();const days=Array.from(document.querySelectorAll("#schedule-days .schedule-day")).filter(function(row){return row.querySelector("[data-weekday]").checked;}).map(function(row){return {weekday:Number(row.querySelector("[data-weekday]").dataset.weekday),start:row.querySelector("[data-start]").value,end:row.querySelector("[data-end]").value};});try{const terms=termsChangeFields(false,true,true);await postToBackend(Object.assign({action:"adminSaveScheduleGroup",token:getAdminToken(),groupId:document.getElementById("schedule-id").value,name:document.getElementById("schedule-name").value.trim(),days:days},terms));scheduleForm.reset();document.getElementById("schedule-id").value="";initializeTermsDates();await loadSchedules();setAdminResult("Schedule group saved",false);}catch(error){setAdminResult(error.message||"Could not save group",true);}});
-  const scheduleCancel=document.getElementById("schedule-cancel");if(scheduleCancel)scheduleCancel.onclick=function(){scheduleForm.reset();document.getElementById("schedule-id").value="";initializeTermsDates();document.getElementById("schedule-editor").open=false;document.getElementById("schedule-editor-title").textContent="Add schedule";};
+  if (scheduleForm) scheduleForm.addEventListener("submit", function (event) { event.preventDefault(); void submitScheduleForm(); });
+  if (ui.addScheduleBtn) ui.addScheduleBtn.addEventListener("click", function () { openScheduleEdit(null); });
+  const scheduleCancel = document.getElementById("schedule-cancel");
+  if (scheduleCancel) scheduleCancel.addEventListener("click", function () { navigateAdmin("employees"); });
+  if (ui.scheduleDeleteBtn) ui.scheduleDeleteBtn.addEventListener("click", function () { void deleteScheduleGroup(); });
+  if (ui.addPersonBtn) ui.addPersonBtn.addEventListener("click", function () { openPerson(""); });
+  if (ui.archivePersonBtn) ui.archivePersonBtn.addEventListener("click", function () { void archivePerson(); });
   const adminCorrectionForm=document.getElementById("admin-correction-form");
   if(adminCorrectionForm) adminCorrectionForm.addEventListener("submit", function(event) { event.preventDefault(); void submitAddPunch(adminCorrectionForm); });
   if (ui.addPunchBtn) ui.addPunchBtn.addEventListener("click", function () { void openAddPunch(); });
@@ -1912,6 +1979,8 @@ function bindEvents() {
   document.addEventListener("click", function (event) {
     const chip = event.target.closest ? event.target.closest("[data-requests-filter]") : null;
     if (chip) setRequestsFilter(chip.dataset.requestsFilter);
+    const peopleChip = event.target.closest ? event.target.closest("[data-people-filter]") : null;
+    if (peopleChip) setPeopleFilter(peopleChip.dataset.peopleFilter);
   });
   const payrollLoad=document.getElementById("payroll-load");if(payrollLoad)payrollLoad.onclick=function(){void loadPayroll().catch(function(e){setAdminResult(e.message,true);});};
   const payrollExport=document.getElementById("payroll-export");if(payrollExport)payrollExport.onclick=async function(){const employeeId=document.getElementById("payroll-employee").value;const parts=document.getElementById("payroll-month").value.split("-").map(Number);if(!employeeId||parts.length!==2)return;try{const data=await postToBackend({action:"adminExportMonthlyCsv",token:getAdminToken(),employeeId:employeeId,year:parts[0],month:parts[1]});const blob=new Blob([data.csv||""],{type:"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=data.fileName||"attendance.csv";a.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);}catch(e){setAdminResult(e.message,true);}};
@@ -1957,29 +2026,20 @@ function bindEvents() {
   if (ui.employeeForm) {
     ui.employeeForm.addEventListener("submit", async function (event) {
       event.preventDefault();
+      if (ui.personError) ui.personError.textContent = "";
       try {
-        setAdminStatus("Saving employee...");
+        setAdminStatus("Saving...");
         await saveEmployee();
-        setAdminStatus("Employee accounts updated");
-        setAdminResult("Employee account saved", false);
+        setAdminStatus("People updated");
+        closePerson();
+        setAdminResult("Saved", false);
       } catch (error) {
         setAdminStatus("Could not save");
-        setAdminResult(error.message || "Unknown error", true);
+        if (ui.personError) ui.personError.textContent = error.message || "Could not save";
       }
     });
   }
-  if (ui.cancelEmployeeBtn) ui.cancelEmployeeBtn.addEventListener("click", resetEmployeeForm);
-  if (ui.reloadEmployeesBtn) ui.reloadEmployeesBtn.addEventListener("click", async function () {
-    try {
-      setAdminStatus("Loading employee accounts...");
-      await loadEmployees();
-      setAdminStatus("Employee accounts updated");
-      setAdminResult("", false);
-    } catch (error) {
-      setAdminStatus("Could not load");
-      setAdminResult(error.message || "Unknown error", true);
-    }
-  });
+  if (ui.cancelEmployeeBtn) ui.cancelEmployeeBtn.addEventListener("click", closePerson);
 
   if (ui.loginForm) {
     ui.loginForm.addEventListener("submit", async function (event) {
@@ -2772,6 +2832,26 @@ async function loadEmployeeCorrections() {
   } catch (error) { setEmployeeResult(error.message || "Could not load requests", true); }
 }
 
+const WEEKDAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DEFAULT_SCHEDULE_IDS = ["mon-fri", "mon-sat"];
+
+// A schedule day that ends at or before its start runs past midnight into the next morning.
+function scheduleDayText(day) {
+  return WEEKDAY_SHORT[day.weekday - 1] + " " + day.start + "–" + day.end + (day.end <= day.start ? " (+1)" : "");
+}
+
+function scheduleSummary(group) {
+  return (group.days || []).map(scheduleDayText).join(", ") || "No working days";
+}
+
+function refreshNextDayNotes() {
+  document.querySelectorAll("#schedule-days .schedule-day").forEach(function (row) {
+    const start = row.querySelector("[data-start]").value, end = row.querySelector("[data-end]").value;
+    const note = row.querySelector(".next-day-note");
+    if (note) note.hidden = !(start && end && end <= start && row.querySelector("[data-weekday]").checked);
+  });
+}
+
 async function loadSchedules() {
   const data = await postToBackend({action:"adminGetScheduleGroups",token:getAdminToken()});
   scheduleGroups = data.groups || [];
@@ -2783,23 +2863,79 @@ async function loadSchedules() {
   }
   const days = document.getElementById("schedule-days");
   if (days && !days.children.length) {
-    ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"].forEach(function (name, index) {
+    WEEKDAY_SHORT.forEach(function (_short, index) {
+      const name = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"][index];
       const div = document.createElement("div"); div.className = "schedule-day";
-      div.innerHTML = '<label><input type="checkbox" data-weekday="'+(index+1)+'" '+(index<6?'checked':'')+' />'+name+'</label><input type="time" data-start="'+(index+1)+'" value="09:00" /><input type="time" data-end="'+(index+1)+'" value="'+(index===5?'13:00':'18:00')+'" />';
+      div.innerHTML = '<label><input type="checkbox" data-weekday="'+(index+1)+'" '+(index<6?'checked':'')+' />'+name+'</label><input type="time" data-start="'+(index+1)+'" value="09:00" /><div class="schedule-end"><input type="time" data-end="'+(index+1)+'" value="'+(index===5?'13:00':'18:00')+'" /><span class="next-day-note" hidden>Ends next day</span></div>';
       days.appendChild(div);
     });
+    days.addEventListener("input", refreshNextDayNotes);
   }
   const list = document.getElementById("schedule-list"); if (!list) return;
   list.replaceChildren();
   scheduleGroups.forEach(function (group) {
-    const div = document.createElement("div"); div.className = "schedule-row";
-    const label = document.createElement("span"); label.textContent = group.name + " · " + (group.days || []).map(function (day) {return ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"][day.weekday-1] + " " + day.start + "–" + day.end;}).join(", ");
-    const edit = document.createElement("button"); edit.className="ghost-btn"; edit.textContent="Edit";
-    edit.onclick = function () { openAdminEditor("schedule-editor"); document.getElementById("schedule-editor-title").textContent="Edit schedule"; document.getElementById("schedule-id").value=group.groupId; document.getElementById("schedule-name").value=group.name; days.querySelectorAll(".schedule-day").forEach(function (row) {const wd=Number(row.querySelector("[data-weekday]").dataset.weekday); const d=(group.days||[]).find(function(x){return x.weekday===wd;}); row.querySelector("[data-weekday]").checked=!!d; if(d){row.querySelector("[data-start]").value=d.start;row.querySelector("[data-end]").value=d.end;}});};
-    const remove=document.createElement("button"); remove.className="ghost-btn"; remove.textContent="Delete";
-    remove.onclick=async function(){if(!window.confirm("Delete this schedule group?"))return;try{await postToBackend({action:"adminDeleteScheduleGroup",token:getAdminToken(),groupId:group.groupId});await loadSchedules();}catch(e){setAdminResult(e.message,true);}};
-    div.append(label,edit,remove); list.appendChild(div);
+    const row = todayEl("button", "people-row schedule-row-button");
+    row.type = "button";
+    row.dataset.groupId = group.groupId;
+    const chevron = todayEl("span", "people-chevron", "›");
+    chevron.setAttribute("aria-hidden", "true");
+    row.append(todayEl("span", "people-name", group.name), todayEl("span", "people-detail", scheduleSummary(group)), chevron);
+    row.addEventListener("click", function () { openScheduleEdit(group); });
+    const item = todayEl("li", "people-item");
+    item.append(row);
+    list.appendChild(item);
   });
+}
+
+function openScheduleEdit(group) {
+  const form = document.getElementById("schedule-form");
+  if (!form) return;
+  form.reset();
+  document.getElementById("schedule-id").value = group ? group.groupId : "";
+  document.getElementById("schedule-name").value = group ? group.name : "";
+  document.querySelectorAll("#schedule-days .schedule-day").forEach(function (row) {
+    const weekday = Number(row.querySelector("[data-weekday]").dataset.weekday);
+    const day = group ? (group.days || []).find(function (item) { return Number(item.weekday) === weekday; }) : null;
+    if (!group) return;
+    row.querySelector("[data-weekday]").checked = Boolean(day);
+    if (day) { row.querySelector("[data-start]").value = day.start; row.querySelector("[data-end]").value = day.end; }
+  });
+  state.personTitle = group ? group.name : "New schedule";
+  if (ui.scheduleDelete) ui.scheduleDelete.hidden = !group || DEFAULT_SCHEDULE_IDS.indexOf(group.groupId) >= 0;
+  if (ui.scheduleError) ui.scheduleError.textContent = "";
+  initializeTermsDates();
+  refreshNextDayNotes();
+  navigateAdmin("schedule-edit");
+}
+
+async function submitScheduleForm() {
+  const form = document.getElementById("schedule-form");
+  if (ui.scheduleError) ui.scheduleError.textContent = "";
+  const days = Array.from(document.querySelectorAll("#schedule-days .schedule-day")).filter(function (row) { return row.querySelector("[data-weekday]").checked; }).map(function (row) {
+    return { weekday: Number(row.querySelector("[data-weekday]").dataset.weekday), start: row.querySelector("[data-start]").value, end: row.querySelector("[data-end]").value };
+  });
+  try {
+    const terms = termsChangeFields(false, true, true);
+    await postToBackend(Object.assign({ action: "adminSaveScheduleGroup", token: getAdminToken(), groupId: document.getElementById("schedule-id").value, name: document.getElementById("schedule-name").value.trim(), days: days }, terms));
+    form.reset();
+    document.getElementById("schedule-id").value = "";
+    navigateAdmin("employees");
+    setAdminResult("Schedule saved", false);
+  } catch (error) {
+    if (ui.scheduleError) ui.scheduleError.textContent = error.message || "Could not save the schedule";
+  }
+}
+
+async function deleteScheduleGroup() {
+  const groupId = document.getElementById("schedule-id").value;
+  if (!groupId || !window.confirm("Delete this schedule?")) return;
+  try {
+    await postToBackend({ action: "adminDeleteScheduleGroup", token: getAdminToken(), groupId: groupId });
+    navigateAdmin("employees");
+    setAdminResult("Schedule deleted", false);
+  } catch (error) {
+    if (ui.scheduleError) ui.scheduleError.textContent = error.message || "Could not delete the schedule";
+  }
 }
 
 function stableSubmissionId(storage, payload) {

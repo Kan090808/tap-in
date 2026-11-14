@@ -579,3 +579,43 @@ tbody tr:hover {
 @media (prefers-reduced-motion: reduce) {
   #admin-shell .request-card { transition: none; }
 }
+
+/* ---------- People ---------- */
+#admin-shell .admin-people,
+#admin-shell .admin-schedules,
+#admin-shell .admin-person { grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+#admin-shell .admin-schedules { margin-top: 12px; }
+#admin-shell .people-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#admin-shell .people-list { margin: 0; padding: 0; list-style: none; overflow: hidden; border: 1px solid #e3e9e4; border-radius: 16px; background: #fff; }
+#admin-shell .people-list:empty { display: none; }
+#admin-shell .people-item + .people-item { border-top: 1px solid #e8eee8; }
+#admin-shell .people-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: "avatar name chevron" "avatar detail chevron"; column-gap: 12px; align-items: center; width: 100%; min-height: 64px; padding: 12px 16px; border: 0; border-radius: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+#admin-shell .people-row:hover { background: #fbfcfa; }
+#admin-shell .people-row .today-avatar { grid-area: avatar; }
+#admin-shell .people-name { grid-area: name; font-size: 16px; font-weight: 700; color: #223e33; overflow-wrap: anywhere; }
+#admin-shell .people-detail { grid-area: detail; display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: #77867b; }
+#admin-shell .people-detail:empty { display: none; }
+#admin-shell .people-detail[class*="dot-"]::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #cfd8d1; }
+#admin-shell .people-detail.dot-working::before { background: #2a7145; }
+#admin-shell .people-detail.dot-leave::before { background: #d8a43c; }
+#admin-shell .people-detail.dot-done::before { background: #9aa79d; }
+#admin-shell .people-chevron { grid-area: chevron; font-size: 24px; line-height: 1; color: #a3afa6; }
+#admin-shell .schedule-row-button { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name chevron" "detail chevron"; }
+#admin-shell .schedule-row-button .people-detail { display: block; }
+#admin-shell .people-subhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#admin-shell h3.people-subtitle { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.03em; }
+#admin-shell .person-form { margin-top: 0; gap: 16px; }
+#admin-shell .person-fields { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+#admin-shell .person-fields:disabled { opacity: .7; }
+#admin-shell .person-section { display: grid; gap: 14px; padding: 20px; border: 1px solid #e3e9e4; border-radius: 16px; background: #fff; }
+#admin-shell .person-section h3 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -.02em; }
+#admin-shell .person-section label { display: grid; gap: 6px; }
+#admin-shell .person-section .table-wrap { margin-top: 0; }
+#admin-shell .person-danger { border-color: #efd3cc; }
+#admin-shell .danger-btn { border-color: #e6c4bb; color: #a04d3b; }
+#admin-shell .danger-btn:hover { background: #fbefec; }
+#admin-shell .schedule-end { display: grid; gap: 4px; }
+#admin-shell .next-day-note { font-size: 12px; font-weight: 600; color: #88601b; }
+#admin-shell .person-form .result:empty, #admin-shell .person-form .result[role="alert"]:empty { display: none; }
+#admin-shell .person-section .schedule-day label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+#admin-shell .person-section .schedule-day { align-items: start; }

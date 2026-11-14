@@ -250,29 +250,51 @@
           </ul>
         </section>
 
-        <section id="admin-employees-panel" class="admin-card" hidden>
-     <div class="admin-headline"><h2>People</h2><button id="reload-employees-btn" class="ghost-btn" type="button">Refresh</button></div>
-     <label class="admin-filter">Show <select id="employee-status-filter"><option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option></select></label>
-     <div class="table-wrap"><table><thead><tr><th>Name</th><th>Contact</th><th>Status</th><th>Actions</th></tr></thead><tbody id="employees-body"></tbody></table></div>
-     <details id="employee-editor" class="admin-editor">
-       <summary id="employee-editor-title">Add employee</summary>
-          <form id="employee-form" class="admin-form">
+        <section id="admin-employees-panel" class="admin-people" hidden>
+          <div class="people-toolbar">
+            <div class="filter-chips" role="group" aria-label="Show people">
+              <button type="button" class="chip active" data-people-filter="active" aria-pressed="true">Active</button>
+              <button type="button" class="chip" data-people-filter="archived" aria-pressed="false">Archived</button>
+              <button type="button" class="chip" data-people-filter="all" aria-pressed="false">All</button>
+            </div>
+            <button id="add-person-btn" class="primary-btn" type="button">Add person</button>
+          </div>
+          <ul id="people-list" class="people-list"></ul>
+          <p id="people-empty" class="requests-empty" hidden></p>
+        </section>
+
+        <section id="admin-person-panel" class="admin-person" hidden>
+          <form id="employee-form" class="admin-form person-form">
             <input id="employee-id-input" type="hidden" />
-            <label>Name <input id="employee-name-input" type="text" autocomplete="name" required /></label>
-            <label>Phone <input id="employee-phone-input" type="tel" autocomplete="tel" /></label>
-            <label>Email <input id="employee-email-input" type="email" autocomplete="email" /></label>
-            <label>Device ID <input id="employee-device-input" type="text" autocomplete="off" placeholder="Paste the employee's device ID" /></label>
-            <label>Schedule group <select id="employee-schedule-input"></select></label>
-      <label>Monthly salary (MYR) <input id="employee-salary-input" type="number" min="0" step="0.01" /></label>
-            <label>Salary effective month <input id="employee-salary-effective" type="month" /></label>
-            <label>Schedule effective date <input id="employee-schedule-effective" type="date" /></label>
-      <label>Change reason <input id="employee-terms-reason" maxlength="500" /></label>
-      <p class="portal-copy form-note">Backdated changes recalculate past reports and need a reason and confirmation.</p>
-            <div class="employee-form-actions"><button id="save-employee-btn" class="primary-btn" type="submit">Add employee</button><button id="cancel-employee-btn" class="ghost-btn" type="button" hidden>Cancel editing</button></div>
+            <fieldset id="person-fields" class="person-fields">
+              <section class="person-section">
+                <h3>Profile</h3>
+                <label>Name <input id="employee-name-input" type="text" autocomplete="name" required /></label>
+                <label>Phone <input id="employee-phone-input" type="tel" autocomplete="tel" /></label>
+                <label>Email <input id="employee-email-input" type="email" autocomplete="email" /></label>
+              </section>
+              <section class="person-section">
+                <h3>Device</h3>
+                <label>Device ID <input id="employee-device-input" type="text" autocomplete="off" placeholder="Paste the employee's device ID" /></label>
+                <p class="form-note">The employee can copy their Device ID from the menu on their phone.</p>
+              </section>
+              <section class="person-section">
+                <h3>Pay &amp; schedule</h3>
+                <label>Monthly salary (MYR) <input id="employee-salary-input" type="number" min="0" step="0.01" /></label>
+                <label>Salary effective month <input id="employee-salary-effective" type="month" /></label>
+                <label>Schedule group <select id="employee-schedule-input"></select></label>
+                <label>Schedule effective date <input id="employee-schedule-effective" type="date" /></label>
+                <label>Change reason <input id="employee-terms-reason" maxlength="500" /></label>
+                <p class="form-note">Backdated changes recalculate past reports and need a reason and confirmation.</p>
+              </section>
+            </fieldset>
+            <p id="person-error" class="result error" role="alert"></p>
+            <div class="employee-form-actions"><button id="save-employee-btn" class="primary-btn" type="submit">Add person</button><button id="cancel-employee-btn" class="ghost-btn" type="button">Cancel</button></div>
           </form>
-     </details>
-          <div id="employment-terms-history" class="table-wrap"></div>
-     <details id="historical-correction" class="admin-editor" hidden><summary>Correct past terms</summary>
+          <section id="person-history" class="person-section" hidden>
+            <h3>History</h3>
+            <div id="employment-terms-history" class="table-wrap"></div>
+            <details id="historical-correction" class="admin-editor" hidden><summary>Correct past terms</summary>
           <form id="historical-terms-form" class="admin-form" hidden>
       <h3><span id="historical-terms-employee"></span></h3>
       <p class="portal-copy form-note">Only the terms entered below change. Past reports will recalculate.</p>
@@ -284,6 +306,12 @@
       <button type="submit" class="primary-btn">Save correction</button>
           </form>
      </details>
+          </section>
+          <section id="person-archive" class="person-section person-danger" hidden>
+            <h3>Archive</h3>
+            <p class="form-note">Employee access stops. Historical reports remain available.</p>
+            <button id="archive-person-btn" class="ghost-btn danger-btn" type="button">Archive person</button>
+          </section>
         </section>
 
         <section id="admin-config-panel" class="admin-card">
@@ -373,13 +401,36 @@
           <div id="admin-cal-wrap" class="cal-wrap"></div>
         </section>
 
-        <section id="admin-schedules-panel" class="admin-card" hidden>
-          <h2>Schedules</h2>
-          <div id="schedule-list" class="table-wrap"></div>
-          <details id="schedule-editor" class="admin-editor"><summary id="schedule-editor-title">Add schedule</summary>
-          <form id="schedule-form" class="admin-form"><input id="schedule-id" type="hidden" /><label>Name <input id="schedule-name" required /></label><label>Effective date <input id="schedule-effective" type="date" required /></label><label>Change reason <input id="schedule-terms-reason" maxlength="500" required /></label><p class="portal-copy form-note">Backdated changes recalculate past reports.</p><div id="schedule-days" class="schedule-days"></div><div class="employee-form-actions"><button class="primary-btn" type="submit">Save schedule</button><button id="schedule-cancel" class="ghost-btn" type="button">Clear</button></div></form>
-          </details>
+        <section id="admin-schedules-panel" class="admin-schedules" hidden>
+          <div class="people-subhead"><h3 class="people-subtitle">Schedules</h3><button id="add-schedule-btn" class="ghost-btn" type="button">Add schedule</button></div>
+          <ul id="schedule-list" class="people-list"></ul>
         </section>
+
+        <section id="admin-schedule-edit-panel" class="admin-person" hidden>
+          <form id="schedule-form" class="admin-form person-form">
+            <input id="schedule-id" type="hidden" />
+            <section class="person-section">
+              <h3>Schedule</h3>
+              <label>Name <input id="schedule-name" required /></label>
+              <label>Effective date <input id="schedule-effective" type="date" required /></label>
+              <label>Change reason <input id="schedule-terms-reason" maxlength="500" required /></label>
+              <p class="form-note">Backdated changes recalculate past reports.</p>
+            </section>
+            <section class="person-section">
+              <h3>Working days</h3>
+              <p class="form-note">An end time earlier than the start time means the shift finishes the next morning.</p>
+              <div id="schedule-days" class="schedule-days"></div>
+            </section>
+            <p id="schedule-error" class="result error" role="alert"></p>
+            <div class="employee-form-actions"><button class="primary-btn" type="submit">Save schedule</button><button id="schedule-cancel" class="ghost-btn" type="button">Cancel</button></div>
+          </form>
+          <section id="schedule-delete" class="person-section person-danger" hidden>
+            <h3>Delete</h3>
+            <p class="form-note">Default schedules and schedules assigned to an employee cannot be deleted.</p>
+            <button id="schedule-delete-btn" class="ghost-btn danger-btn" type="button">Delete schedule</button>
+          </section>
+        </section>
+
         <section id="admin-payroll-panel" class="admin-card" hidden>
           <h2>Payroll</h2><div class="log-actions payroll-filters"><select id="payroll-employee" aria-label="Employee"></select><input id="payroll-month" type="month" aria-label="Month" /><button id="payroll-load" class="ghost-btn" type="button">Load</button><button id="payroll-export" class="primary-btn" type="button">Export CSV</button></div><div id="payroll-summary"></div><div id="payroll-records" class="table-wrap"></div><div id="payroll-audit" class="table-wrap"></div>
         </section>
