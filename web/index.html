@@ -216,16 +216,39 @@
       </section>
 
       <section id="admin-shell" class="admin-shell" hidden>
-        <nav class="mode-switch admin-mode-switch" aria-label="Admin navigation">
-     <a id="admin-view-employees-link" class="mode-link" href="./index.html?role=admin&view=employees">People</a>
-     <a id="admin-view-logs-link" class="mode-link" href="./index.html?role=admin&view=logs">Attendance</a>
-     <a id="admin-view-leaves-link" class="mode-link" href="./index.html?role=admin&view=leaves">Leave</a>
-     <a id="admin-view-calendar-link" class="mode-link" href="./index.html?role=admin&view=calendar">Calendar</a>
-          <a id="admin-view-schedules-link" class="mode-link" href="./index.html?role=admin&view=schedules">Schedules</a>
-     <a id="admin-view-corrections-link" class="mode-link" href="./index.html?role=admin&view=corrections">Corrections</a>
-     <a id="admin-view-payroll-link" class="mode-link" href="./index.html?role=admin&view=payroll">Payroll</a>
-     <a id="admin-view-config-link" class="mode-link" href="./index.html?role=admin&view=config">Settings</a>
+        <nav class="admin-nav" aria-label="Admin navigation">
+          <a id="admin-nav-today" class="admin-nav-link" href="./index.html?role=admin&view=today" data-admin-view="today" data-admin-section="today"><span class="admin-nav-label">Today</span></a>
+          <a id="admin-nav-requests" class="admin-nav-link" href="./index.html?role=admin&view=leaves" data-admin-view="leaves" data-admin-section="leaves"><span class="admin-nav-label">Requests</span><span id="requests-badge" class="nav-badge" hidden></span></a>
+          <a id="admin-nav-people" class="admin-nav-link" href="./index.html?role=admin&view=employees" data-admin-view="employees" data-admin-section="employees"><span class="admin-nav-label">People</span></a>
+          <a id="admin-nav-payroll" class="admin-nav-link" href="./index.html?role=admin&view=payroll" data-admin-view="payroll" data-admin-section="payroll"><span class="admin-nav-label">Payroll</span></a>
+          <a id="admin-nav-more" class="admin-nav-link" href="./index.html?role=admin&view=more" data-admin-view="more" data-admin-section="more"><span class="admin-nav-label">More</span></a>
         </nav>
+
+        <header id="admin-page-header" class="admin-page-header">
+          <a id="admin-back-link" class="back-link" href="./index.html?role=admin&view=more" data-admin-view="more" aria-label="Back to More" hidden>&larr;</a>
+          <h2 id="admin-page-title" class="admin-page-title">Requests</h2>
+        </header>
+
+        <section id="admin-today-panel" class="admin-today" hidden>
+          <div class="today-date">
+            <button id="today-prev" class="ghost-btn" type="button" aria-label="Previous day">&lsaquo;</button>
+            <span id="today-date-label" class="today-date-label"></span>
+            <button id="today-next" class="ghost-btn" type="button" aria-label="Next day">&rsaquo;</button>
+            <button id="today-reset" class="ghost-btn" type="button" hidden>Today</button>
+          </div>
+          <h2 id="today-headline" class="today-headline">One moment</h2>
+          <p id="today-subline" class="today-subline"></p>
+          <div id="today-attention" class="today-attention"></div>
+          <div id="today-groups" class="today-groups"></div>
+        </section>
+
+        <section id="admin-more-panel" class="admin-card admin-more" hidden>
+          <ul class="more-list">
+            <li><a href="./index.html?role=admin&view=logs" data-admin-view="logs"><span class="more-title">Attendance</span><span class="more-note">Latest clock-ins and clock-outs</span></a></li>
+            <li><a href="./index.html?role=admin&view=calendar" data-admin-view="calendar"><span class="more-title">Calendar</span><span class="more-note">Approved leave by month</span></a></li>
+            <li><a href="./index.html?role=admin&view=config" data-admin-view="config"><span class="more-title">Settings</span><span class="more-note">Office network, GPS and data connection</span></a></li>
+          </ul>
+        </section>
 
         <section id="admin-employees-panel" class="admin-card" hidden>
      <div class="admin-headline"><h2>People</h2><button id="reload-employees-btn" class="ghost-btn" type="button">Refresh</button></div>

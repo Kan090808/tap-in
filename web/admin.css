@@ -268,35 +268,63 @@ tbody tr:hover {
   margin-top: 24px;
 }
 
-#admin-shell .admin-mode-switch {
+#admin-shell .admin-nav {
   grid-column: 1;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 20;
   display: flex;
   flex-direction: column;
   gap: 5px;
   margin: 0;
   padding: 0;
-  border: 0;
-  background: transparent;
   position: sticky;
   top: 20px;
 }
 
-#admin-shell .mode-link {
-  justify-content: flex-start;
+#admin-shell .admin-nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   min-height: 46px;
   padding: 0 16px;
-  font-size: 14px;
+  border-radius: 10px;
   color: #64766b;
+  font-size: 14px;
   font-weight: 550;
+  text-decoration: none;
 }
 
-#admin-shell .mode-link.active { background: #245a49; color: #fff; border-color: #245a49; box-shadow: none; }
-#admin-shell .mode-link:hover:not(.active) { background: #e6eee7; color: #223e33; }
+#admin-shell .admin-nav-link.active { background: #245a49; color: #fff; }
+#admin-shell .admin-nav-link:hover:not(.active) { background: #e6eee7; color: #223e33; }
+#admin-shell .nav-badge {
+  min-width: 22px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #c0392b;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+}
+#admin-shell .admin-page-header,
+#admin-shell .admin-today,
+#admin-shell .admin-more { grid-column: 2; min-width: 0; }
 #admin-shell .admin-card { grid-column: 2; min-width: 0; padding: 28px; margin: 0; border: 1px solid #e3e9e4; border-radius: 20px; box-shadow: 0 6px 24px #203c3205; }
 #admin-shell .status-card { background: transparent; border: 0; padding: 0 8px; }
 #admin-shell .status { font-size: 13px; }
 #admin-shell h2 { font-size: 25px; font-weight: 650; letter-spacing: -.6px; margin: 0; }
+#admin-shell h2.admin-page-title { font-size: clamp(44px, 9vw, 72px); font-weight: 800; letter-spacing: -.055em; line-height: 1; margin: 0; }
+#admin-shell .admin-page-header { display: flex; align-items: center; gap: 14px; margin: 0 0 8px; }
+#admin-shell .admin-page-header[hidden] { display: none; }
+#admin-shell #admin-employees-panel .admin-headline h2,
+#admin-shell #admin-config-panel .admin-headline h2,
+#admin-shell #admin-logs-panel .log-tools h2,
+#admin-shell #admin-calendar-panel .log-tools h2,
+#admin-shell #admin-payroll-panel > h2 { display: none; }
+#admin-shell #admin-employees-panel .admin-headline,
+#admin-shell #admin-logs-panel .log-tools,
+#admin-shell #admin-calendar-panel .log-tools { justify-content: flex-end; }
 #admin-shell h3 { font-size: 16px; margin: 16px 0 12px; }
 #admin-shell .log-tools { margin-top: 0; }
 #admin-shell .log-actions { flex-wrap: wrap; }
@@ -407,12 +435,31 @@ tbody tr:hover {
 @media (max-width: 760px) {
   .portal-app.is-admin { padding: 20px 16px 32px; }
   .is-admin .topbar { padding-bottom: 16px; }
+  #admin-shell .admin-page-header { margin-bottom: 4px; }
   .is-admin .topbar .brand-wordmark { font-size: 29px; }
   .is-admin .topbar .role-badge { display: none; }
   #admin-shell { display: block; margin-top: 0; }
-  #admin-shell .admin-mode-switch { flex-direction: row; position: sticky; top: 0; z-index: 5; overflow-x: auto; border-radius: 0; margin: 0 -16px 20px; padding: 12px 16px; background: #f4f8f7; scrollbar-width: none; gap: 6px; }
-  #admin-shell .admin-mode-switch::-webkit-scrollbar { display: none; }
-  #admin-shell .mode-link { flex: 0 0 auto; padding: 0 14px; min-height: 44px; }
+  #admin-shell .admin-nav {
+    position: fixed;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    grid-row: auto;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0;
+    padding: 0 0 env(safe-area-inset-bottom);
+    border-top: 1px solid #dfe8e2;
+    background: #fff;
+    box-shadow: 0 -8px 24px #203c3210;
+  }
+  #admin-shell .admin-nav-link { flex-direction: column; justify-content: center; gap: 2px; min-height: 60px; padding: 0 2px; border-radius: 0; font-size: 12px; }
+  #admin-shell .admin-nav-link.active { background: transparent; color: #245a49; font-weight: 800; box-shadow: inset 0 3px 0 #245a49; }
+  #admin-shell .admin-nav-link:hover:not(.active) { background: transparent; }
+  #admin-shell .nav-badge { position: absolute; top: 6px; left: calc(50% + 10px); min-width: 20px; padding: 1px 6px; font-size: 11px; }
+  .portal-app.is-admin { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   #admin-shell .admin-card { padding: 20px 16px; border-radius: 16px; margin-bottom: 14px; }
   #admin-shell h2 { font-size: 23px; }
   #admin-shell .log-tools { align-items: stretch; gap: 18px; }
@@ -452,3 +499,40 @@ tbody tr:hover {
   #admin-shell .status-card { padding: 0 4px; }
   #admin-shell .admin-dialog { position: fixed; inset: auto 0 0; margin: 0; width: 100%; max-width: 100%; max-height: 90dvh; border-radius: 22px 22px 0 0; padding: 24px 20px max(24px, env(safe-area-inset-bottom)); }
 }
+
+
+/* ---------- Today ---------- */
+#admin-shell .admin-today { display: grid; gap: 22px; }
+#admin-shell .admin-today[hidden] { display: none; }
+#admin-shell .today-date { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#admin-shell .today-date button { min-width: 44px; padding: 8px 12px; }
+#admin-shell .today-date-label { flex: 1 1 auto; font-size: 15px; font-weight: 650; color: #345547; text-align: center; }
+#admin-shell h2.today-headline { margin: 0; font-size: clamp(52px, 15vw, 96px); font-weight: 800; letter-spacing: -.055em; line-height: 1; overflow-wrap: anywhere; }
+#admin-shell .today-subline { margin: -10px 0 0; color: #64766b; font-size: 17px; line-height: 1.45; }
+#admin-shell .today-attention { display: grid; gap: 10px; }
+#admin-shell .today-attention:empty { display: none; }
+#admin-shell .today-card { display: grid; gap: 4px; padding: 16px 18px; border: 1px solid #e3e9e4; border-left: 5px solid #d8a43c; border-radius: 16px; background: #fff; color: inherit; text-decoration: none; }
+#admin-shell .today-card:hover { background: #fbfcfa; }
+#admin-shell .today-card-kind { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #88601b; }
+#admin-shell .today-card-name { font-size: 18px; font-weight: 700; color: #223e33; }
+#admin-shell .today-card-detail { font-size: 14px; color: #64766b; }
+#admin-shell .today-more { justify-self: start; padding: 10px 4px; color: #245a49; font-weight: 700; text-decoration: none; }
+#admin-shell .today-groups { display: grid; gap: 26px; }
+#admin-shell .today-group-title { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; font-size: 22px; font-weight: 800; letter-spacing: -.03em; }
+#admin-shell .today-group-count { font-size: 16px; font-weight: 600; color: #8a978c; }
+#admin-shell .today-group.is-quiet { opacity: .7; }
+#admin-shell .today-people { margin: 0; padding: 0; list-style: none; }
+#admin-shell .today-person { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-areas: "avatar name flag" "avatar detail flag"; column-gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid #e8eee8; }
+#admin-shell .today-avatar { grid-area: avatar; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #e3f1e7; color: #245a49; font-size: 13px; font-weight: 800; }
+#admin-shell .today-person-name { grid-area: name; font-size: 16px; font-weight: 650; color: #223e33; }
+#admin-shell .today-person-detail { grid-area: detail; font-size: 13px; color: #77867b; }
+#admin-shell .today-person-detail:empty { display: none; }
+#admin-shell .today-flag { grid-area: flag; padding: 3px 10px; border-radius: 999px; background: #f9e8e4; color: #a04d3b; font-size: 12px; font-weight: 700; }
+#admin-shell .today-empty { margin: 0; padding: 32px 0; color: #7c897e; text-align: center; }
+
+/* ---------- More ---------- */
+#admin-shell .more-list { margin: 0; padding: 0; list-style: none; }
+#admin-shell .more-list li + li { border-top: 1px solid #e8eee8; }
+#admin-shell .more-list a { display: grid; gap: 4px; padding: 20px 4px; color: inherit; text-decoration: none; }
+#admin-shell .more-title { font-size: 22px; font-weight: 800; letter-spacing: -.03em; color: #223e33; }
+#admin-shell .more-note { font-size: 14px; color: #77867b; }

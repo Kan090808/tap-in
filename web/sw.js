@@ -1,4 +1,4 @@
-const CACHE_NAME = "tapin-v22";
+const CACHE_NAME = "tapin-v23";
 const ASSETS = [
   "./",
   "./index.html",

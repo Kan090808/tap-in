@@ -19,7 +19,12 @@ const OPEN_SHIFT_MAX_MS = 16 * 60 * 60 * 1000;
 const EMPLOYEE_MODES = ["punch", "leave", "calendar", "correction"];
 const SUBPAGE_TITLES = { leave: "Leave", calendar: "Calendar", correction: "Correction" };
 const EMPLOYEE_SESSION_ACTIONS = ["punch", "submitLeave", "employeeGetCalendar", "employeeGetLeaveRequests", "employeeCancelLeave", "employeeSubmitCorrection", "employeeGetCorrections", "employeeLogout"];
-const ADMIN_VIEWS = ["employees", "config", "logs", "leaves", "calendar", "schedules", "corrections", "payroll"];
+const ADMIN_VIEWS = ["today", "employees", "config", "logs", "leaves", "calendar", "schedules", "corrections", "payroll", "more"];
+// Which bottom-nav destination each view belongs to, and which panels a view shows.
+const ADMIN_VIEW_SECTION = { today: "today", leaves: "leaves", corrections: "leaves", employees: "employees", schedules: "employees", payroll: "payroll", more: "more", logs: "more", calendar: "more", config: "more" };
+const ADMIN_VIEW_PANELS = { today: ["today"], leaves: ["leaves", "corrections"], corrections: ["leaves", "corrections"], employees: ["employees", "schedules"], schedules: ["employees", "schedules"], payroll: ["payroll"], more: ["more"], logs: ["logs"], calendar: ["calendar"], config: ["config"] };
+const ADMIN_PAGE_TITLES = { today: "Today", leaves: "Requests", corrections: "Requests", employees: "People", schedules: "People", payroll: "Payroll", more: "More", logs: "Attendance", calendar: "Calendar", config: "Settings" };
+const ADMIN_BACK_VIEWS = ["logs", "calendar", "config"];
 
 const state = {
   officeStaticIp: CONFIG.DEFAULT_OFFICE_STATIC_IP,
@@ -35,6 +40,9 @@ const state = {
   adminView: getAdminView(),
   punchBusy: false,
   shift: null,
+  todayDate: "",
+  todayData: null,
+  todayRequestId: 0,
   serverOffsetMs: 0,
   entryToken: 0,
   stageTimer: 0,
@@ -105,11 +113,6 @@ const ui = {
   employeeStatus: document.getElementById("status-text"),
   employeeResult: document.getElementById("result-text"),
   adminShell: document.getElementById("admin-shell"),
-  adminViewConfigLink: document.getElementById("admin-view-config-link"),
-  adminViewEmployeesLink: document.getElementById("admin-view-employees-link"),
-  adminViewLogsLink: document.getElementById("admin-view-logs-link"),
-  adminViewLeavesLink: document.getElementById("admin-view-leaves-link"),
-  adminViewCalendarLink: document.getElementById("admin-view-calendar-link"),
   adminConfigPanel: document.getElementById("admin-config-panel"),
   adminEmployeesPanel: document.getElementById("admin-employees-panel"),
   employeeForm: document.getElementById("employee-form"),
@@ -149,9 +152,20 @@ const ui = {
   adminResult: document.getElementById("admin-result")
 };
 Object.assign(ui, {
-  adminViewSchedulesLink: document.getElementById("admin-view-schedules-link"),
-  adminViewCorrectionsLink: document.getElementById("admin-view-corrections-link"),
-  adminViewPayrollLink: document.getElementById("admin-view-payroll-link"),
+  adminTodayPanel: document.getElementById("admin-today-panel"),
+  adminMorePanel: document.getElementById("admin-more-panel"),
+  adminPageHeader: document.getElementById("admin-page-header"),
+  adminPageTitle: document.getElementById("admin-page-title"),
+  adminBackLink: document.getElementById("admin-back-link"),
+  requestsBadge: document.getElementById("requests-badge"),
+  todayPrev: document.getElementById("today-prev"),
+  todayNext: document.getElementById("today-next"),
+  todayReset: document.getElementById("today-reset"),
+  todayDateLabel: document.getElementById("today-date-label"),
+  todayHeadline: document.getElementById("today-headline"),
+  todaySubline: document.getElementById("today-subline"),
+  todayAttention: document.getElementById("today-attention"),
+  todayGroups: document.getElementById("today-groups"),
   adminSchedulesPanel: document.getElementById("admin-schedules-panel"),
   adminCorrectionsPanel: document.getElementById("admin-corrections-panel"),
   adminPayrollPanel: document.getElementById("admin-payroll-panel")
@@ -176,8 +190,8 @@ function getEmployeeMode() {
 }
 
 function getAdminView() {
-  const view = (new URL(window.location.href).searchParams.get("view") || "leaves").trim().toLowerCase();
-  return ADMIN_VIEWS.indexOf(view) >= 0 ? view : "leaves";
+  const view = (new URL(window.location.href).searchParams.get("view") || "today").trim().toLowerCase();
+  return ADMIN_VIEWS.indexOf(view) >= 0 ? view : "today";
 }
 
 function getOrCreateDeviceUUID() {
@@ -501,30 +515,11 @@ function setEmployeeModeActive(mode) {
 }
 
 function setAdminViewActive(view) {
-  if (ui.adminViewEmployeesLink) {
-    ui.adminViewEmployeesLink.classList.toggle("active", view === "employees");
-    ui.adminViewEmployeesLink.setAttribute("aria-current", view === "employees" ? "page" : "false");
-  }
-  if (ui.adminViewConfigLink) {
-    ui.adminViewConfigLink.classList.toggle("active", view === "config");
-    ui.adminViewConfigLink.setAttribute("aria-current", view === "config" ? "page" : "false");
-  }
-  if (ui.adminViewLogsLink) {
-    ui.adminViewLogsLink.classList.toggle("active", view === "logs");
-    ui.adminViewLogsLink.setAttribute("aria-current", view === "logs" ? "page" : "false");
-  }
-  if (ui.adminViewLeavesLink) {
-    ui.adminViewLeavesLink.classList.toggle("active", view === "leaves");
-    ui.adminViewLeavesLink.setAttribute("aria-current", view === "leaves" ? "page" : "false");
-  }
-  if (ui.adminViewCalendarLink) {
-    ui.adminViewCalendarLink.classList.toggle("active", view === "calendar");
-    ui.adminViewCalendarLink.setAttribute("aria-current", view === "calendar" ? "page" : "false");
-  }
-  [[ui.adminViewSchedulesLink, "schedules"], [ui.adminViewCorrectionsLink, "corrections"], [ui.adminViewPayrollLink, "payroll"]].forEach(function (entry) {
-    if (!entry[0]) return;
-    entry[0].classList.toggle("active", view === entry[1]);
-    entry[0].setAttribute("aria-current", view === entry[1] ? "page" : "false");
+  const section = ADMIN_VIEW_SECTION[view];
+  document.querySelectorAll(".admin-nav-link").forEach(function (link) {
+    const active = link.dataset.adminSection === section;
+    link.classList.toggle("active", active);
+    link.setAttribute("aria-current", active ? "page" : "false");
   });
 }
 
@@ -779,26 +774,20 @@ function renderEmployeeShell() {
 }
 
 function renderAdminShell() {
-  const view = ADMIN_VIEWS.indexOf(state.adminView) >= 0 ? state.adminView : "leaves";
+  const view = ADMIN_VIEWS.indexOf(state.adminView) >= 0 ? state.adminView : "today";
   setAdminViewActive(view);
-  if (ui.adminEmployeesPanel) {
-    ui.adminEmployeesPanel.hidden = view !== "employees";
-  }
-  if (ui.adminConfigPanel) {
-    ui.adminConfigPanel.hidden = view !== "config";
-  }
-  if (ui.adminLogsPanel) {
-    ui.adminLogsPanel.hidden = view !== "logs";
-  }
-  if (ui.adminLeavesPanel) {
-    ui.adminLeavesPanel.hidden = view !== "leaves";
-  }
-  if (ui.adminCalendarPanel) {
-    ui.adminCalendarPanel.hidden = view !== "calendar";
-  }
-  if (ui.adminSchedulesPanel) ui.adminSchedulesPanel.hidden = view !== "schedules";
-  if (ui.adminCorrectionsPanel) ui.adminCorrectionsPanel.hidden = view !== "corrections";
-  if (ui.adminPayrollPanel) ui.adminPayrollPanel.hidden = view !== "payroll";
+  const shown = ADMIN_VIEW_PANELS[view];
+  const panels = {
+    today: ui.adminTodayPanel, more: ui.adminMorePanel, employees: ui.adminEmployeesPanel, config: ui.adminConfigPanel, logs: ui.adminLogsPanel,
+    leaves: ui.adminLeavesPanel, calendar: ui.adminCalendarPanel, schedules: ui.adminSchedulesPanel, corrections: ui.adminCorrectionsPanel, payroll: ui.adminPayrollPanel
+  };
+  Object.keys(panels).forEach(function (key) {
+    if (panels[key]) panels[key].hidden = shown.indexOf(key) < 0;
+  });
+  if (ui.adminPageTitle) ui.adminPageTitle.textContent = ADMIN_PAGE_TITLES[view];
+  if (ui.adminPageHeader) ui.adminPageHeader.hidden = view === "today";
+  if (ui.adminBackLink) ui.adminBackLink.hidden = ADMIN_BACK_VIEWS.indexOf(view) < 0;
+  syncTodayTimer();
 }
 
 function updateUrlForEmployeeMode(mode) {
@@ -880,18 +869,21 @@ async function enterAdminPortal() {
   const loading = document.getElementById("portal-loading");
   if (loading) loading.hidden = true;
   updateUrlForAdminView(state.adminView);
+  if (state.adminView !== "today") void refreshRequestsBadge();
   return loadAdminView(state.adminView);
 }
 
 async function loadAdminView(view) {
   const loaders = {
-    employees: loadEmployees,
+    today: loadAdminToday,
+    more: function () { return Promise.resolve(); },
+    employees: function () { return Promise.all([loadEmployees(), loadSchedules()]); },
     config: loadConfig,
     logs: loadLogs,
-    leaves: loadLeaveRequests,
-    calendar: function () { return loadAdminCalendar(true); }
-    ,schedules: loadSchedules,
-    corrections: loadAdminCorrections,
+    leaves: function () { return Promise.all([loadLeaveRequests(), loadAdminCorrections()]); },
+    calendar: function () { return loadAdminCalendar(true); },
+    schedules: function () { return Promise.all([loadEmployees(), loadSchedules()]); },
+    corrections: function () { return Promise.all([loadLeaveRequests(), loadAdminCorrections()]); },
     payroll: loadPayroll
   };
   const token = getAdminToken();
@@ -1934,28 +1926,22 @@ async function initServiceWorker() {
 }
 
 function bindAdminViewNavigation() {
-  const links = [
-    [ui.adminViewConfigLink, "config"],
-    [ui.adminViewEmployeesLink, "employees"],
-    [ui.adminViewLogsLink, "logs"],
-    [ui.adminViewLeavesLink, "leaves"],
-    [ui.adminViewCalendarLink, "calendar"],
-    [ui.adminViewSchedulesLink, "schedules"],
-    [ui.adminViewCorrectionsLink, "corrections"],
-    [ui.adminViewPayrollLink, "payroll"]
-  ];
-  for (const [link, view] of links) {
-    if (!link) continue;
-    link.addEventListener("click", function (event) {
-      if (state.sessionRole !== "admin" || event.button !== 0 ||
-          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      state.adminView = view;
-      renderAdminShell();
-      updateUrlForAdminView(view);
-      void loadAdminView(view);
-    });
-  }
+  document.addEventListener("click", function (event) {
+    const link = event.target.closest ? event.target.closest("a[data-admin-view]") : null;
+    if (!link || state.sessionRole !== "admin" || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigateAdmin(link.dataset.adminView);
+  });
+}
+
+function navigateAdmin(view) {
+  if (ADMIN_VIEWS.indexOf(view) < 0) return;
+  state.adminView = view;
+  renderAdminShell();
+  updateUrlForAdminView(view);
+  window.scrollTo(0, 0);
+  void loadAdminView(view);
+  if (view !== "today") void refreshRequestsBadge();
 }
 
 function bindEvents() {
@@ -2020,6 +2006,12 @@ function bindEvents() {
     });
   });
 
+  if (ui.todayPrev) ui.todayPrev.addEventListener("click", function () { shiftTodayDate(-1); });
+  if (ui.todayNext) ui.todayNext.addEventListener("click", function () { shiftTodayDate(1); });
+  if (ui.todayReset) ui.todayReset.addEventListener("click", function () {
+    state.todayDate = "";
+    void loadAdminToday().catch(function (error) { setAdminResult(error.message || "Could not load today", true); });
+  });
   if (ui.employeeAuthForm) ui.employeeAuthForm.addEventListener("submit", handleEmployeeAuthSubmit);
   if (ui.retryBtn) ui.retryBtn.addEventListener("click", function () { void retryEntry(); });
   if (ui.menuBtn) ui.menuBtn.addEventListener("click", function (event) { event.stopPropagation(); toggleMenu(); });
@@ -2366,6 +2358,182 @@ async function bootstrap() {
   } finally {
     const loading = document.getElementById("portal-loading");
     if (loading) loading.hidden = true;
+  }
+}
+
+const LEAVE_PART_LABELS = { full: "Full day", am: "Morning", pm: "Afternoon" };
+
+function todayEl(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function shiftDate(date, offset) {
+  return new Date(Date.parse(date + "T12:00:00Z") + offset * 86400000).toISOString().slice(0, 10);
+}
+
+function formatShortDate(date) {
+  return new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+function formatDayLabel(date, today) {
+  const text = new Date(date + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  return date === today ? "Today · " + text : text;
+}
+
+function formatMoment(ms) {
+  const sameDay = new Date(ms).toDateString() === new Date(serverNow()).toDateString();
+  const day = sameDay ? "" : new Date(ms).toLocaleDateString("en-GB", { weekday: "short" }) + " ";
+  return day + formatClock(ms);
+}
+
+function leavePartLabel(part) {
+  return LEAVE_PART_LABELS[part] || "Duration needs verification";
+}
+
+function reviewSummary(counts) {
+  const plural = function (count, noun) { return count + " " + noun + (count === 1 ? "" : "s"); };
+  const parts = [];
+  if (counts.leaves) parts.push(plural(counts.leaves, "leave request"));
+  if (counts.corrections) parts.push(plural(counts.corrections, "correction"));
+  if (counts.missingClockOuts) parts.push(plural(counts.missingClockOuts, "missing clock-out"));
+  return parts.length ? parts.join(" · ") : "Nothing is waiting for you.";
+}
+
+function setRequestsBadge(count) {
+  if (!ui.requestsBadge) return;
+  ui.requestsBadge.textContent = count > 99 ? "99+" : String(count || "");
+  ui.requestsBadge.hidden = !count;
+}
+
+async function loadAdminToday() {
+  const requestId = ++state.todayRequestId;
+  const payload = { action: "adminGetToday", token: getAdminToken() };
+  if (state.todayDate) payload.date = state.todayDate;
+  const data = await postToBackend(payload);
+  if (requestId !== state.todayRequestId || state.sessionRole !== "admin") return;
+  const serverMs = Date.parse(data.serverTime);
+  if (Number.isFinite(serverMs)) state.serverOffsetMs = serverMs - Date.now();
+  state.todayData = data;
+  state.todayDate = data.date === data.today ? "" : data.date;
+  renderToday();
+}
+
+// Only the badge matters here, so a failure is not worth interrupting the admin for.
+async function refreshRequestsBadge() {
+  try {
+    const data = await postToBackend({ action: "adminGetToday", token: getAdminToken() });
+    if (state.sessionRole === "admin") setRequestsBadge(data.counts.review);
+  } catch (_error) {
+    // The Today screen reports load errors itself.
+  }
+}
+
+function shiftTodayDate(offset) {
+  const base = state.todayData ? state.todayData.date : state.todayDate;
+  if (!base) return;
+  state.todayDate = shiftDate(base, offset);
+  void loadAdminToday().catch(function (error) { setAdminResult(error.message || "Could not load that day", true); });
+}
+
+function renderToday() {
+  const data = state.todayData;
+  if (!data || !ui.adminTodayPanel) return;
+  const review = data.counts.review;
+  if (ui.todayDateLabel) ui.todayDateLabel.textContent = formatDayLabel(data.date, data.today);
+  if (ui.todayReset) ui.todayReset.hidden = data.date === data.today;
+  if (ui.todayHeadline) ui.todayHeadline.textContent = review > 0 ? review + " to review" : "All clear";
+  if (ui.todaySubline) ui.todaySubline.textContent = reviewSummary(data.counts);
+  renderTodayAttention(data);
+  renderTodayGroups(data);
+  setRequestsBadge(review);
+  syncTodayTimer();
+}
+
+function todayCard(view, kind, name, detail) {
+  const card = todayEl("a", "today-card");
+  card.href = "./index.html?role=admin&view=" + view;
+  card.dataset.adminView = view;
+  card.append(todayEl("span", "today-card-kind", kind), todayEl("span", "today-card-name", name), todayEl("span", "today-card-detail", detail));
+  return card;
+}
+
+function renderTodayAttention(data) {
+  const box = ui.todayAttention;
+  if (!box) return;
+  box.replaceChildren();
+  data.attention.missingClockOuts.forEach(function (item) {
+    box.append(todayCard("corrections", "Missing clock-out", item.employeeName, "Shift started " + formatMoment(Date.parse(item.startedAt))));
+  });
+  data.attention.leaves.forEach(function (item) {
+    const range = item.startDate === item.endDate ? formatShortDate(item.startDate) : formatShortDate(item.startDate) + " – " + formatShortDate(item.endDate);
+    box.append(todayCard("leaves", "Leave", item.employeeName, [range, getLeaveTypeLabel(item.leaveType), leavePartLabel(item.dayPart)].join(" · ")));
+  });
+  data.attention.corrections.forEach(function (item) {
+    box.append(todayCard("corrections", "Correction", item.employeeName, (item.punchType === "out" ? "Clock out" : "Clock in") + " · " + formatShortDate(item.date) + " " + item.time));
+  });
+  const shown = data.attention.missingClockOuts.length + data.attention.leaves.length + data.attention.corrections.length;
+  if (data.counts.review > shown) {
+    const more = todayEl("a", "today-more", (data.counts.review - shown) + " more in Requests");
+    more.href = "./index.html?role=admin&view=leaves";
+    more.dataset.adminView = "leaves";
+    box.append(more);
+  }
+}
+
+function todayGroupDefinitions(data) {
+  if (data.date === data.today) return [["working", "Working"], ["done", "Done"], ["leave", "On leave"], ["notIn", "Not in yet"], ["off", "Day off"]];
+  if (data.date < data.today) return [["done", "Worked"], ["leave", "On leave"], ["notIn", "No punch"], ["off", "Day off"]];
+  return [["leave", "On leave"], ["notIn", "Scheduled"], ["off", "Day off"]];
+}
+
+function todayPersonDetail(person) {
+  const since = Date.parse(person.since);
+  if (person.state === "working" && Number.isFinite(since)) return "Since " + formatMoment(since) + " · " + formatElapsed(serverNow() - since);
+  if (person.state === "done" && Number.isFinite(since)) {
+    const until = Date.parse(person.until);
+    return formatClock(since) + " – " + (Number.isFinite(until) ? formatClock(until) : "no clock-out");
+  }
+  if (person.state === "leave") return [getLeaveTypeLabel(person.leaveType), LEAVE_PART_LABELS[person.leaveDayPart]].filter(Boolean).join(" · ");
+  return "";
+}
+
+function renderTodayGroups(data) {
+  const box = ui.todayGroups;
+  if (!box) return;
+  box.replaceChildren();
+  let any = false;
+  todayGroupDefinitions(data).forEach(function (definition) {
+    const members = data.people.filter(function (person) { return person.state === definition[0]; });
+    if (!members.length) return;
+    any = true;
+    const group = todayEl("section", "today-group" + (definition[0] === "off" ? " is-quiet" : ""));
+    const heading = todayEl("h3", "today-group-title", definition[1]);
+    heading.append(todayEl("span", "today-group-count", String(members.length)));
+    const list = todayEl("ul", "today-people");
+    members.forEach(function (person) {
+      const row = todayEl("li", "today-person");
+      row.append(todayEl("span", "today-avatar", person.name.trim().slice(0, 2).toUpperCase()), todayEl("span", "today-person-name", person.name), todayEl("span", "today-person-detail", todayPersonDetail(person)));
+      if (person.missingClockOut) row.append(todayEl("span", "today-flag", "No clock-out"));
+      list.append(row);
+    });
+    group.append(heading, list);
+    box.append(group);
+  });
+  if (!any) box.append(todayEl("p", "today-empty", "No one to show for this day."));
+}
+
+let todayTimer = 0;
+function syncTodayTimer() {
+  const data = state.todayData;
+  const running = Boolean(state.sessionRole === "admin" && state.adminView === "today" && data && data.date === data.today);
+  if (running && !todayTimer) {
+    todayTimer = window.setInterval(function () { if (state.todayData) renderTodayGroups(state.todayData); }, 60000);
+  } else if (!running && todayTimer) {
+    window.clearInterval(todayTimer);
+    todayTimer = 0;
   }
 }
 

@@ -74,13 +74,27 @@ function requireNoLeaveConflicts_(leaves) {
   if (conflict) throw new Error('Approved leave overlap on ' + conflict.date + ' ' + conflict.segment + ' (' + conflict.requestIds.join(', ') + '). Cancel the conflicting request before calculating payroll.');
 }
 
-function effectivePunches_(runtimeConfig, employeeId, date) {
-  const punches = attendanceRows_(runtimeConfig).filter(function (item) { return item.employeeId === employeeId && (!date || item.date === date); }).map(function (item) { return Object.assign({}, item, { source: 'device' }); });
+// Every employee's punches (device punches plus approved Corrections), oldest first, keyed by employee ID.
+function allEffectivePunchesByEmployee_(runtimeConfig) {
+  const byEmployee = {};
+  function add(employeeId, punch) {
+    if (!byEmployee[employeeId]) byEmployee[employeeId] = [];
+    byEmployee[employeeId].push(punch);
+  }
+  attendanceRows_(runtimeConfig).forEach(function (item) { add(item.employeeId, Object.assign({}, item, { source: 'device' })); });
   correctionRows_(runtimeConfig).forEach(function (item) {
-    if (item.employeeId !== employeeId || item.status !== 'approved' || (date && item.date !== date)) return;
-    punches.push({ date: item.date, time: item.time, punchType: item.punchType, sourceId: item.requestId, source: item.origin || 'correction', locationStatus: 'Correction', latitude: '', longitude: '', corrected: true });
+    if (item.status !== 'approved') return;
+    add(item.employeeId, { date: item.date, time: item.time, punchType: item.punchType, sourceId: item.requestId, source: item.origin || 'correction', locationStatus: 'Correction', latitude: '', longitude: '', corrected: true });
   });
-  return punches.sort(function (a, b) { return (a.date + ' ' + a.time).localeCompare(b.date + ' ' + b.time); });
+  Object.keys(byEmployee).forEach(function (employeeId) {
+    byEmployee[employeeId].sort(function (a, b) { return (a.date + ' ' + a.time).localeCompare(b.date + ' ' + b.time); });
+  });
+  return byEmployee;
+}
+
+function effectivePunches_(runtimeConfig, employeeId, date) {
+  const punches = allEffectivePunchesByEmployee_(runtimeConfig)[employeeId] || [];
+  return date ? punches.filter(function (item) { return item.date === date; }) : punches;
 }
 
 function punchWarnings_(punches) {
@@ -102,8 +116,12 @@ const OPEN_SHIFT_MAX_MS = 16 * 60 * 60 * 1000;
 // An employee's current Shift state: an Open shift is a clock-in with no clock-out yet.
 // If it is older than OPEN_SHIFT_MAX_MS it is a Missing clock-out and no longer counts as working.
 function employeeShiftState_(runtimeConfig, employeeId, now) {
+  return shiftStateFromPunches_(effectivePunches_(runtimeConfig, employeeId), now);
+}
+
+function shiftStateFromPunches_(punches, now) {
   const closed = { isOpen: false, startedAt: "", missingClockOut: false };
-  const typed = effectivePunches_(runtimeConfig, employeeId).filter(function (punch) { return punch.punchType === "in" || punch.punchType === "out"; });
+  const typed = punches.filter(function (punch) { return punch.punchType === "in" || punch.punchType === "out"; });
   const last = typed[typed.length - 1];
   if (!last || last.punchType !== "in") return closed;
   const startedMs = Date.parse(last.date + "T" + last.time + ":00+08:00");

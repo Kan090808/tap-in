@@ -463,3 +463,152 @@ test('one payroll adjustment form saves only supplied fields and keeps a reason'
   assert.equal(payload.absenceDays,undefined);
   assert.equal(a.elements.get('payroll-adjustment-dialog').open,false);
 });
+
+const adminToday = (overrides = {}) => ({
+  date: '2026-10-06', today: '2026-10-06', serverTime: '2026-10-06T04:00:00.000Z',
+  counts: { leaves: 1, corrections: 1, missingClockOuts: 1, review: 3 },
+  attention: {
+    leaves: [{ requestId: 'l1', employeeName: 'Riley', leaveType: 'annual', startDate: '2026-10-08', endDate: '2026-10-09', dayPart: 'am', durationNeedsVerification: false }],
+    corrections: [{ requestId: 'c1', employeeName: 'Alex', date: '2026-10-06', time: '08:55', punchType: 'in' }],
+    missingClockOuts: [{ employeeId: 'e7', employeeName: 'Jamie', startedAt: '2026-10-02T01:00:00.000Z' }],
+  },
+  people: [
+    { employeeId: 'e1', name: 'Alex', state: 'working', since: '2026-10-06T01:00:00.000Z', until: '', missingClockOut: false, leaveType: '', leaveDayPart: '' },
+    { employeeId: 'e2', name: 'Sam', state: 'done', since: '2026-10-06T01:00:00.000Z', until: '2026-10-06T03:00:00.000Z', missingClockOut: false, leaveType: '', leaveDayPart: '' },
+    { employeeId: 'e7', name: 'Jamie', state: 'done', since: '2026-10-02T01:00:00.000Z', until: '', missingClockOut: true, leaveType: '', leaveDayPart: '' },
+    { employeeId: 'e3', name: 'Riley', state: 'leave', since: '', until: '', missingClockOut: false, leaveType: 'annual', leaveDayPart: 'full' },
+  ],
+  ...overrides,
+});
+
+const texts = node => [node.textContent || '', ...(node.children || []).flatMap(child => typeof child === 'string' ? [child] : texts(child))].filter(Boolean);
+
+test('Today leads with how many things need review and says All clear when nothing does', () => {
+  const a = app();
+  a.context.__data = adminToday();
+  a.run('state.todayData=__data;renderToday()');
+  assert.equal(a.elements.get('today-headline').textContent, '3 to review');
+  assert.equal(a.elements.get('today-subline').textContent, '1 leave request · 1 correction · 1 missing clock-out');
+  assert.equal(a.elements.get('requests-badge').textContent, '3');
+  assert.equal(a.elements.get('requests-badge').hidden, false);
+  a.context.__clear = adminToday({ counts: { leaves: 0, corrections: 0, missingClockOuts: 0, review: 0 }, attention: { leaves: [], corrections: [], missingClockOuts: [] } });
+  a.run('state.todayData=__clear;renderToday()');
+  assert.equal(a.elements.get('today-headline').textContent, 'All clear');
+  assert.equal(a.elements.get('today-subline').textContent, 'Nothing is waiting for you.');
+  assert.equal(a.elements.get('requests-badge').hidden, true);
+});
+
+test('Today attention cards open the screen where the admin resolves each one', () => {
+  const a = app();
+  a.context.__data = adminToday();
+  a.run('state.todayData=__data;renderToday()');
+  const cards = a.elements.get('today-attention').children;
+  assert.deepEqual(cards.map(card => card.dataset.adminView), ['corrections', 'leaves', 'corrections']);
+  assert.match(texts(cards[0]).join('|'), /Missing clock-out.*Jamie/);
+  assert.match(texts(cards[1]).join('|'), /Riley.*8 Oct – 9 Oct.*Annual leave.*Morning/s);
+  assert.match(texts(cards[2]).join('|'), /Clock in · 6 Oct 08:55/);
+});
+
+test('Today never shows a leave with an unknown duration as a confirmed day', () => {
+  const a = app();
+  a.context.__data = adminToday({ attention: { leaves: [{ requestId: 'l2', employeeName: 'Pat', leaveType: 'annual', startDate: '2026-10-09', endDate: '2026-10-09', dayPart: '', durationNeedsVerification: true }], corrections: [], missingClockOuts: [] }, counts: { leaves: 1, corrections: 0, missingClockOuts: 0, review: 1 } });
+  a.run('state.todayData=__data;renderToday()');
+  assert.match(texts(a.elements.get('today-attention').children[0]).join('|'), /Duration needs verification/);
+});
+
+test('Today offers a link to Requests when more items wait than the cards show', () => {
+  const a = app();
+  a.context.__data = adminToday({ counts: { leaves: 14, corrections: 1, missingClockOuts: 1, review: 16 } });
+  a.run('state.todayData=__data;renderToday()');
+  const cards = a.elements.get('today-attention').children;
+  assert.equal(cards[cards.length - 1].textContent, '13 more in Requests');
+  assert.equal(cards[cards.length - 1].dataset.adminView, 'leaves');
+});
+
+test('Today groups people by what they are doing and flags a missing clock-out', () => {
+  const a = app();
+  a.context.__data = adminToday();
+  a.run('state.todayData=__data;renderToday()');
+  const groups = a.elements.get('today-groups').children;
+  assert.deepEqual(groups.map(group => group.children[0].textContent.replace(/\d+$/, '')), ['Working', 'Done', 'On leave']);
+  const all = texts(a.elements.get('today-groups')).join('|');
+  assert.match(all, /Alex/);
+  assert.match(all, /No clock-out/);
+  assert.match(all, /Annual leave · Full day/);
+});
+
+test('Today names its groups for a past day and a future day', () => {
+  const past = app();
+  past.context.__data = adminToday({ date: '2026-10-05', people: [{ name: 'Sam', state: 'done', since: '2026-10-05T01:00:00.000Z', until: '2026-10-05T09:00:00.000Z' }, { name: 'Taylor', state: 'notIn' }] });
+  past.run('state.todayData=__data;renderToday()');
+  assert.deepEqual(past.elements.get('today-groups').children.map(group => group.children[0].textContent.replace(/\d+$/, '')), ['Worked', 'No punch']);
+  assert.equal(past.elements.get('today-reset').hidden, false);
+  const future = app();
+  future.context.__data = adminToday({ date: '2026-10-08', people: [{ name: 'Taylor', state: 'notIn' }] });
+  future.run('state.todayData=__data;renderToday()');
+  assert.deepEqual(future.elements.get('today-groups').children.map(group => group.children[0].textContent.replace(/\d+$/, '')), ['Scheduled']);
+});
+
+test('the date buttons ask the server for the neighbouring day', async () => {
+  const a = app();
+  a.context.__data = adminToday();
+  a.run('state.sessionRole="admin";state.todayData=__data;var asked=[];postToBackend=async p=>{asked.push(p.date||"");return __data};');
+  a.run('shiftTodayDate(-1)');
+  await tick();
+  a.run('shiftTodayDate(1)');
+  await tick();
+  assert.equal(a.run('asked[0]'), '2026-10-05');
+  assert.equal(a.run('asked.length'), 2);
+});
+
+test('each admin destination shows its own panels, title and back arrow', () => {
+  const a = app();
+  const expectations = {
+    today: { panels: ['admin-today-panel'], title: 'Today', headerHidden: true, back: false },
+    leaves: { panels: ['admin-leaves-panel', 'admin-corrections-panel'], title: 'Requests', headerHidden: false, back: false },
+    employees: { panels: ['admin-employees-panel', 'admin-schedules-panel'], title: 'People', headerHidden: false, back: false },
+    payroll: { panels: ['admin-payroll-panel'], title: 'Payroll', headerHidden: false, back: false },
+    more: { panels: ['admin-more-panel'], title: 'More', headerHidden: false, back: false },
+    logs: { panels: ['admin-logs-panel'], title: 'Attendance', headerHidden: false, back: true },
+    calendar: { panels: ['admin-calendar-panel'], title: 'Calendar', headerHidden: false, back: true },
+    config: { panels: ['admin-config-panel'], title: 'Settings', headerHidden: false, back: true },
+  };
+  const allPanels = ['admin-today-panel', 'admin-more-panel', 'admin-employees-panel', 'admin-schedules-panel', 'admin-config-panel', 'admin-logs-panel', 'admin-leaves-panel', 'admin-calendar-panel', 'admin-corrections-panel', 'admin-payroll-panel'];
+  for (const [view, expected] of Object.entries(expectations)) {
+    a.run(`state.adminView="${view}";renderAdminShell()`);
+    for (const id of allPanels) assert.equal(a.elements.get(id).hidden, !expected.panels.includes(id), `${view}: ${id}`);
+    assert.equal(a.elements.get('admin-page-title').textContent, expected.title, view);
+    assert.equal(a.elements.get('admin-page-header').hidden, expected.headerHidden, view);
+    assert.equal(a.elements.get('admin-back-link').hidden, !expected.back, view);
+  }
+});
+
+test('opening a destination loads everything its panels need', async () => {
+  const a = app();
+  a.run('state.sessionRole="admin";var loaded=[];loadEmployees=async()=>{loaded.push("employees")};loadSchedules=async()=>{loaded.push("schedules")};loadLeaveRequests=async()=>{loaded.push("leaves")};loadAdminCorrections=async()=>{loaded.push("corrections")};refreshRequestsBadge=async()=>{};setAdminToken("t")');
+  await a.run('navigateAdmin("leaves")');
+  await tick();
+  assert.deepEqual([...a.run('loaded')].sort(), ['corrections', 'leaves']);
+  a.run('loaded.length=0');
+  await a.run('navigateAdmin("employees")');
+  await tick();
+  assert.deepEqual([...a.run('loaded')].sort(), ['employees', 'schedules']);
+  assert.equal(a.run('state.adminView'), 'employees');
+});
+
+test('the Requests badge caps at 99+ and hides at zero', () => {
+  const a = app();
+  a.run('setRequestsBadge(120)');
+  assert.equal(a.elements.get('requests-badge').textContent, '99+');
+  a.run('setRequestsBadge(0)');
+  assert.equal(a.elements.get('requests-badge').hidden, true);
+});
+
+test('the admin lands on Today unless a view is asked for', () => {
+  const a = app();
+  assert.equal(a.run('getAdminView()'), 'today');
+  a.context.window.location = new URL('https://tapin.test/?role=admin&view=payroll');
+  assert.equal(a.run('getAdminView()'), 'payroll');
+  a.context.window.location = new URL('https://tapin.test/?role=admin&view=nonsense');
+  assert.equal(a.run('getAdminView()'), 'today');
+});
