@@ -873,7 +873,7 @@ function handleEmployeeGetCalendar_(request, runtimeConfig) {
     month: month,
     employeeName: employeeName,
     employeeId: employee.employeeId,
-    warnings: Object.keys(punchesByDate).reduce(function (warnings, date) { return warnings.concat(punchWarnings_(punchesByDate[date]).map(function (warning) { return date + ": " + warning; })); }, []),
+    warnings: Object.keys(punchesByDate).reduce(function (warnings, date) { return warnings.concat(dayPunchWarnings_(punchesByDate[date]).map(function (warning) { return date + ": " + warning; })); }, []).concat(buildShifts_(effectivePunches_(runtimeConfig, employee.employeeId), Date.now()).warnings.filter(function (warning) { return warning.date >= firstDay && warning.date <= lastDay; }).map(function (warning) { return warning.date + ": " + warning.text; })),
     punchesByDate: punchesByDate,
     leavesByDate: leavesByDate
   });
@@ -1388,7 +1388,10 @@ function validateScheduleDays_(days) {
     const start = normalizeText_(day.start);
     const end = normalizeText_(day.end);
     if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7 || seen[weekday]) throw new Error("Invalid schedule weekday");
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end) || end <= start) throw new Error("Invalid schedule hours");
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end) || end === start) throw new Error("Invalid schedule hours");
+    // An end earlier than the start means the Schedule day runs past midnight into the next morning.
+    const span = (minutes_(end) - minutes_(start) + 1440) % 1440;
+    if (span * 60000 > OPEN_SHIFT_MAX_MS) throw new Error("A scheduled shift cannot be longer than 16 hours");
     seen[weekday] = true;
     return { weekday: weekday, start: start, end: end };
   });
@@ -1660,9 +1663,19 @@ function minutes_(time) {
   return Number(parts[0]) * 60 + Number(parts[1]);
 }
 
+// Minutes between from and to (minutes since midnight of the start day; to may pass 1440) inside the lunch window.
 function lunchMinutes_(from, to, weekday) {
   if (weekday > 5) return 0;
-  return Math.max(0, Math.min(to, minutes_(LUNCH_WINDOW.end)) - Math.max(from, minutes_(LUNCH_WINDOW.start)));
+  const start = minutes_(LUNCH_WINDOW.start), end = minutes_(LUNCH_WINDOW.end);
+  return Math.max(0, Math.min(to, end) - Math.max(from, start)) + Math.max(0, Math.min(to, end + 1440) - Math.max(from, start + 1440));
+}
+
+// Expected hours for one Schedule day. An end at or before the start means it finishes the next morning.
+function scheduleDayHours_(schedule, weekday) {
+  const start = minutes_(schedule.start);
+  let end = minutes_(schedule.end);
+  if (end <= start) end += 1440;
+  return (end - start - lunchMinutes_(start, end, weekday)) / 60;
 }
 
 function pairedWorkHours_(punches, weekday) {
@@ -1689,7 +1702,12 @@ function buildMonthlyReport_(request, runtimeConfig) {
   const leaves=leaveRows_(runtimeConfig).filter(function (item) { return item.status === 'approved' && item.employeeId === employee.employeeId && item.startDate <= context.lastDay && item.endDate >= context.firstDay; });
   requireNoLeaveConflicts_(leaves);
   const punches={};
-  effectivePunches_(runtimeConfig,employee.employeeId).forEach(function (punch) { if (punch.date >= context.firstDay && punch.date <= context.lastDay) { if (!punches[punch.date]) punches[punch.date]=[]; punches[punch.date].push(punch); } });
+  const allPunches=effectivePunches_(runtimeConfig,employee.employeeId);
+  allPunches.forEach(function (punch) { if (punch.date >= context.firstDay && punch.date <= context.lastDay) { if (!punches[punch.date]) punches[punch.date]=[]; punches[punch.date].push(punch); } });
+  const shiftPairing=buildShifts_(allPunches,Date.now());
+  const shiftHours=shiftWorkHoursByDate_(shiftPairing.shifts);
+  const shiftWarnings={};
+  shiftPairing.warnings.forEach(function (warning) { if (!shiftWarnings[warning.date]) shiftWarnings[warning.date]=[]; shiftWarnings[warning.date].push(warning.text); });
   const adjustments=adjustmentRows_(runtimeConfig,context).sort(function (a,b) { return (a.createdAt + a.adjustmentId).localeCompare(b.createdAt + b.adjustmentId); });
   const today=Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd');
   const days=[], warnings=(terms.warnings || []).slice();
@@ -1699,9 +1717,13 @@ function buildMonthlyReport_(request, runtimeConfig) {
     const weekday=new Date(date+'T12:00:00Z').getUTCDay() || 7;
     const dailyTerms=terms.scheduleForDate(date);
     const schedule=dailyTerms.days.filter(function (item) { return Number(item.weekday) === weekday; })[0];
-    const scheduledHours=schedule ? (minutes_(schedule.end)-minutes_(schedule.start)-lunchMinutes_(minutes_(schedule.start),minutes_(schedule.end),weekday))/60 : 0;
-    const dayPunches=punches[date] || [], dayWarnings=punchWarnings_(dayPunches);
-    let workedHours=pairedWorkHours_(dayPunches,weekday);
+    const scheduledHours=schedule ? scheduleDayHours_(schedule,weekday) : 0;
+    const dayPunches=punches[date] || [];
+    requireValidPunches_(dayPunches);
+    const dayWarnings=dayPunchWarnings_(dayPunches).concat(shiftWarnings[date] || []);
+    const legacyDay=dayPunches.length>0 && !dayPunches.some(function (punch) { return punch.punchType === 'in' || punch.punchType === 'out'; });
+    // Hours belong to the day a Shift started. Days with only untyped legacy punches keep the old first-to-last pairing.
+    let workedHours=legacyDay ? pairedWorkHours_(dayPunches,weekday) : (shiftHours[date] || 0);
     dayWarnings.forEach(function (warning) { warnings.push(date+': '+warning); });
     const dayLeaves=leaves.filter(function (item) { return item.startDate<=date && item.endDate>=date; });
     let coverage;

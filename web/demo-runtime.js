@@ -1171,10 +1171,14 @@
         employeeName,
         employeeId: employee.employeeId,
         warnings: Object.keys(punchesByDate).reduce(function(warnings, date) {
-          return warnings.concat(punchWarnings_(punchesByDate[date]).map(function(warning) {
+          return warnings.concat(dayPunchWarnings_(punchesByDate[date]).map(function(warning) {
             return date + ": " + warning;
           }));
-        }, []),
+        }, []).concat(buildShifts_(effectivePunches_(runtimeConfig, employee.employeeId), Date2.now()).warnings.filter(function(warning) {
+          return warning.date >= firstDay && warning.date <= lastDay;
+        }).map(function(warning) {
+          return warning.date + ": " + warning.text;
+        })),
         punchesByDate,
         leavesByDate
       });
@@ -1660,7 +1664,9 @@
         const start = normalizeText_(day.start);
         const end = normalizeText_(day.end);
         if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7 || seen[weekday]) throw new Error("Invalid schedule weekday");
-        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end) || end <= start) throw new Error("Invalid schedule hours");
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end) || end === start) throw new Error("Invalid schedule hours");
+        const span = (minutes_(end) - minutes_(start) + 1440) % 1440;
+        if (span * 6e4 > OPEN_SHIFT_MAX_MS) throw new Error("A scheduled shift cannot be longer than 16 hours");
         seen[weekday] = true;
         return { weekday, start, end };
       });
@@ -1954,7 +1960,14 @@
     }
     function lunchMinutes_(from, to, weekday) {
       if (weekday > 5) return 0;
-      return Math.max(0, Math.min(to, minutes_(LUNCH_WINDOW.end)) - Math.max(from, minutes_(LUNCH_WINDOW.start)));
+      const start = minutes_(LUNCH_WINDOW.start), end = minutes_(LUNCH_WINDOW.end);
+      return Math.max(0, Math.min(to, end) - Math.max(from, start)) + Math.max(0, Math.min(to, end + 1440) - Math.max(from, start + 1440));
+    }
+    function scheduleDayHours_(schedule, weekday) {
+      const start = minutes_(schedule.start);
+      let end = minutes_(schedule.end);
+      if (end <= start) end += 1440;
+      return (end - start - lunchMinutes_(start, end, weekday)) / 60;
     }
     function pairedWorkHours_(punches, weekday) {
       requireValidPunches_(punches);
@@ -1989,11 +2002,19 @@
       });
       requireNoLeaveConflicts_(leaves);
       const punches = {};
-      effectivePunches_(runtimeConfig, employee.employeeId).forEach(function(punch) {
+      const allPunches = effectivePunches_(runtimeConfig, employee.employeeId);
+      allPunches.forEach(function(punch) {
         if (punch.date >= context.firstDay && punch.date <= context.lastDay) {
           if (!punches[punch.date]) punches[punch.date] = [];
           punches[punch.date].push(punch);
         }
+      });
+      const shiftPairing = buildShifts_(allPunches, Date2.now());
+      const shiftHours = shiftWorkHoursByDate_(shiftPairing.shifts);
+      const shiftWarnings = {};
+      shiftPairing.warnings.forEach(function(warning) {
+        if (!shiftWarnings[warning.date]) shiftWarnings[warning.date] = [];
+        shiftWarnings[warning.date].push(warning.text);
       });
       const adjustments = adjustmentRows_(runtimeConfig, context).sort(function(a, b) {
         return (a.createdAt + a.adjustmentId).localeCompare(b.createdAt + b.adjustmentId);
@@ -2008,9 +2029,14 @@
         const schedule = dailyTerms.days.filter(function(item) {
           return Number(item.weekday) === weekday;
         })[0];
-        const scheduledHours = schedule ? (minutes_(schedule.end) - minutes_(schedule.start) - lunchMinutes_(minutes_(schedule.start), minutes_(schedule.end), weekday)) / 60 : 0;
-        const dayPunches = punches[date] || [], dayWarnings = punchWarnings_(dayPunches);
-        let workedHours = pairedWorkHours_(dayPunches, weekday);
+        const scheduledHours = schedule ? scheduleDayHours_(schedule, weekday) : 0;
+        const dayPunches = punches[date] || [];
+        requireValidPunches_(dayPunches);
+        const dayWarnings = dayPunchWarnings_(dayPunches).concat(shiftWarnings[date] || []);
+        const legacyDay = dayPunches.length > 0 && !dayPunches.some(function(punch) {
+          return punch.punchType === "in" || punch.punchType === "out";
+        });
+        let workedHours = legacyDay ? pairedWorkHours_(dayPunches, weekday) : shiftHours[date] || 0;
         dayWarnings.forEach(function(warning) {
           warnings.push(date + ": " + warning);
         });
@@ -2783,7 +2809,7 @@
         const schedule = terms[month].scheduleForDate(date).days.filter(function(item) {
           return Number(item.weekday) === weekday;
         })[0];
-        const hours = schedule ? (minutes_(schedule.end) - minutes_(schedule.start) - lunchMinutes_(minutes_(schedule.start), minutes_(schedule.end), weekday)) / 60 : 0;
+        const hours = schedule ? scheduleDayHours_(schedule, weekday) : 0;
         try {
           dailyLeaveCoverage_(leaves.filter(function(item) {
             return item.status === "approved" && item.startDate <= date && item.endDate >= date;
@@ -2859,6 +2885,111 @@
       const expired = now.getTime() - startedMs > OPEN_SHIFT_MAX_MS;
       return { isOpen: !expired, startedAt: new Date2(startedMs).toISOString(), missingClockOut: expired };
     }
+    function punchInstantMs_(punch) {
+      return Date2.parse(punch.date + "T" + punch.time + ":00+08:00");
+    }
+    function addDays_(date, offset) {
+      return new Date2(new Date2(date + "T12:00:00Z").getTime() + offset * 864e5).toISOString().slice(0, 10);
+    }
+    function buildShifts_(punches, nowMs) {
+      const typed = punches.filter(function(punch) {
+        return (punch.punchType === "in" || punch.punchType === "out") && punch.date && punch.time;
+      }).map(function(punch) {
+        return { punch, ms: punchInstantMs_(punch) };
+      }).filter(function(item) {
+        return isFinite(item.ms);
+      }).sort(function(a, b) {
+        return a.ms - b.ms;
+      });
+      const shifts = [], warnings = [];
+      let open = null;
+      function shiftFrom(item, endItem, status) {
+        return { startMs: item.ms, startDate: item.punch.date, startTime: item.punch.time, endMs: endItem ? endItem.ms : null, endDate: endItem ? endItem.punch.date : "", endTime: endItem ? endItem.punch.time : "", status };
+      }
+      function missing(item) {
+        shifts.push(shiftFrom(item, null, "missing"));
+        warnings.push({ date: item.punch.date, text: "Missing clock-out for the shift started at " + item.punch.time });
+      }
+      typed.forEach(function(item) {
+        if (item.punch.punchType === "in") {
+          if (open) missing(open);
+          open = item;
+          return;
+        }
+        if (!open) {
+          warnings.push({ date: item.punch.date, text: "Clock-out at " + item.punch.time + " has no matching clock-in" });
+          return;
+        }
+        if (item.ms - open.ms > OPEN_SHIFT_MAX_MS) {
+          missing(open);
+          warnings.push({ date: item.punch.date, text: "Clock-out at " + item.punch.time + " has no matching clock-in" });
+        } else {
+          shifts.push(shiftFrom(open, item, "closed"));
+        }
+        open = null;
+      });
+      if (open) {
+        if (nowMs - open.ms > OPEN_SHIFT_MAX_MS) missing(open);
+        else shifts.push(shiftFrom(open, null, "open"));
+      }
+      return { shifts, warnings };
+    }
+    function lunchOverlapMinutes_(startMs, endMs, startDate, weekday) {
+      if (weekday > 5) return 0;
+      let total = 0;
+      [0, 1].forEach(function(offset) {
+        const day = addDays_(startDate, offset);
+        const from = Date2.parse(day + "T" + LUNCH_WINDOW.start + ":00+08:00");
+        const to = Date2.parse(day + "T" + LUNCH_WINDOW.end + ":00+08:00");
+        total += Math.max(0, Math.min(endMs, to) - Math.max(startMs, from)) / 6e4;
+      });
+      return total;
+    }
+    function shiftWorkHours_(shift) {
+      if (shift.status !== "closed") return 0;
+      const weekday = new Date2(shift.startDate + "T12:00:00Z").getUTCDay() || 7;
+      const minutes = (shift.endMs - shift.startMs) / 6e4 - lunchOverlapMinutes_(shift.startMs, shift.endMs, shift.startDate, weekday);
+      return Math.max(0, minutes) / 60;
+    }
+    function shiftWorkHoursByDate_(shifts) {
+      const hours = {};
+      shifts.forEach(function(shift) {
+        if (shift.status === "closed") hours[shift.startDate] = (hours[shift.startDate] || 0) + shiftWorkHours_(shift);
+      });
+      return hours;
+    }
+    function dayPunchWarnings_(punches) {
+      return punchWarnings_(punches).filter(function(warning) {
+        return warning.indexOf("Incomplete") !== 0;
+      });
+    }
+    function requireShiftConsistentCorrection_(runtimeConfig, employeeId, correction) {
+      const instant = punchInstantMs_(correction);
+      const stream = effectivePunches_(runtimeConfig, employeeId).filter(function(punch) {
+        return punch.punchType === "in" || punch.punchType === "out";
+      }).map(function(punch) {
+        return { type: punch.punchType, ms: punchInstantMs_(punch) };
+      }).filter(function(item) {
+        return isFinite(item.ms);
+      });
+      if (stream.some(function(item) {
+        return item.ms === instant;
+      })) throw new Error("Punch conflict at the same time: " + correction.time);
+      const before = stream.filter(function(item) {
+        return item.ms < instant;
+      }).sort(function(a, b) {
+        return b.ms - a.ms;
+      })[0];
+      const after = stream.filter(function(item) {
+        return item.ms > instant;
+      }).sort(function(a, b) {
+        return a.ms - b.ms;
+      })[0];
+      if (before && before.type === correction.punchType && instant - before.ms <= OPEN_SHIFT_MAX_MS) throw new Error("Punch conflict: consecutive " + correction.punchType + " events");
+      if (after && after.type === correction.punchType && after.ms - instant <= OPEN_SHIFT_MAX_MS) throw new Error("Punch conflict: consecutive " + correction.punchType + " events");
+      if (correction.punchType === "out" && before && before.type === "in" && instant - before.ms > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 16 hours");
+      if (correction.punchType === "in" && after && after.type === "out" && after.ms - instant > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 16 hours");
+    }
     function requireValidPunches_(punches) {
       const conflict = punchWarnings_(punches).filter(function(warning) {
         return warning.indexOf("Incomplete") !== 0;
@@ -2874,6 +3005,7 @@
       if (!employeeId) throw new Error("Resolve correction employee ownership before approval");
       requireCompleteOwnership_(runtimeConfig, employeeId, correction.date, correction.date);
       requireValidPunches_(effectivePunches_(runtimeConfig, employeeId, correction.date).concat([correction]));
+      requireShiftConsistentCorrection_(runtimeConfig, employeeId, correction);
     }
     function correctionHeaders_() {
       return ["RequestID", "EmployeeID", "EmployeeName", "DeviceUUID", "Date", "PunchType", "Time", "Reason", "Status", "SubmittedAt", "ReviewedBy", "ReviewNote", "ReviewedAt", "Origin", "SubmissionID", "RevokedAt", "RevokedBy", "RevocationReason", "RevocationSubmissionID", "ReplacesRequestID"];

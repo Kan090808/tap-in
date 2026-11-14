@@ -47,7 +47,7 @@ function requireLeaveCapacity_(runtimeConfig, employeeId, leaves, firstDay, last
     if (!terms[month]) terms[month] = reportTerms_(runtimeConfig, employee, Number(date.slice(0, 4)), Number(date.slice(5, 7)));
     const weekday = new Date(date + 'T12:00:00Z').getUTCDay() || 7;
     const schedule = terms[month].scheduleForDate(date).days.filter(function (item) { return Number(item.weekday) === weekday; })[0];
-    const hours = schedule ? (minutes_(schedule.end) - minutes_(schedule.start) - lunchMinutes_(minutes_(schedule.start), minutes_(schedule.end), weekday)) / 60 : 0;
+    const hours = schedule ? scheduleDayHours_(schedule, weekday) : 0;
     try { dailyLeaveCoverage_(leaves.filter(function (item) { return item.status === 'approved' && item.startDate <= date && item.endDate >= date; }), hours); }
     catch (error) { throw new Error(date + ': ' + error.message); }
   }
@@ -112,6 +112,106 @@ function employeeShiftState_(runtimeConfig, employeeId, now) {
   return { isOpen: !expired, startedAt: new Date(startedMs).toISOString(), missingClockOut: expired };
 }
 
+function punchInstantMs_(punch) {
+  return Date.parse(punch.date + "T" + punch.time + ":00+08:00");
+}
+
+function addDays_(date, offset) {
+  return new Date(new Date(date + "T12:00:00Z").getTime() + offset * 86400000).toISOString().slice(0, 10);
+}
+
+// Pairs one employee's typed punches (any dates) into Shifts, oldest first.
+// A Shift is closed (in then out within OPEN_SHIFT_MAX_MS), open (in progress), or missing (a clock-out never arrived).
+// Warnings are keyed to the day the affected Shift started, or the day of an orphaned clock-out.
+function buildShifts_(punches, nowMs) {
+  const typed = punches.filter(function (punch) { return (punch.punchType === "in" || punch.punchType === "out") && punch.date && punch.time; })
+    .map(function (punch) { return { punch: punch, ms: punchInstantMs_(punch) }; })
+    .filter(function (item) { return isFinite(item.ms); })
+    .sort(function (a, b) { return a.ms - b.ms; });
+  const shifts = [], warnings = [];
+  let open = null;
+  function shiftFrom(item, endItem, status) {
+    return { startMs: item.ms, startDate: item.punch.date, startTime: item.punch.time, endMs: endItem ? endItem.ms : null, endDate: endItem ? endItem.punch.date : "", endTime: endItem ? endItem.punch.time : "", status: status };
+  }
+  function missing(item) {
+    shifts.push(shiftFrom(item, null, "missing"));
+    warnings.push({ date: item.punch.date, text: "Missing clock-out for the shift started at " + item.punch.time });
+  }
+  typed.forEach(function (item) {
+    if (item.punch.punchType === "in") {
+      if (open) missing(open);
+      open = item;
+      return;
+    }
+    if (!open) {
+      warnings.push({ date: item.punch.date, text: "Clock-out at " + item.punch.time + " has no matching clock-in" });
+      return;
+    }
+    if (item.ms - open.ms > OPEN_SHIFT_MAX_MS) {
+      missing(open);
+      warnings.push({ date: item.punch.date, text: "Clock-out at " + item.punch.time + " has no matching clock-in" });
+    } else {
+      shifts.push(shiftFrom(open, item, "closed"));
+    }
+    open = null;
+  });
+  if (open) {
+    if (nowMs - open.ms > OPEN_SHIFT_MAX_MS) missing(open);
+    else shifts.push(shiftFrom(open, null, "open"));
+  }
+  return { shifts: shifts, warnings: warnings };
+}
+
+// Minutes of a Shift that overlap the unpaid lunch window. Weekday rules follow the day the Shift started.
+function lunchOverlapMinutes_(startMs, endMs, startDate, weekday) {
+  if (weekday > 5) return 0;
+  let total = 0;
+  [0, 1].forEach(function (offset) {
+    const day = addDays_(startDate, offset);
+    const from = Date.parse(day + "T" + LUNCH_WINDOW.start + ":00+08:00");
+    const to = Date.parse(day + "T" + LUNCH_WINDOW.end + ":00+08:00");
+    total += Math.max(0, Math.min(endMs, to) - Math.max(startMs, from)) / 60000;
+  });
+  return total;
+}
+
+function shiftWorkHours_(shift) {
+  if (shift.status !== "closed") return 0;
+  const weekday = new Date(shift.startDate + "T12:00:00Z").getUTCDay() || 7;
+  const minutes = (shift.endMs - shift.startMs) / 60000 - lunchOverlapMinutes_(shift.startMs, shift.endMs, shift.startDate, weekday);
+  return Math.max(0, minutes) / 60;
+}
+
+function shiftWorkHoursByDate_(shifts) {
+  const hours = {};
+  shifts.forEach(function (shift) {
+    if (shift.status === "closed") hours[shift.startDate] = (hours[shift.startDate] || 0) + shiftWorkHours_(shift);
+  });
+  return hours;
+}
+
+// Day-level conflicts that must be fixed before payroll can be trusted. A day ending in a clock-in is normal
+// now (an overnight Shift), so incomplete pairs are reported through buildShifts_ instead.
+function dayPunchWarnings_(punches) {
+  return punchWarnings_(punches).filter(function (warning) { return warning.indexOf('Incomplete') !== 0; });
+}
+
+// A Correction may not create a conflict with the punches next to it in time, whichever day they fall on.
+function requireShiftConsistentCorrection_(runtimeConfig, employeeId, correction) {
+  const instant = punchInstantMs_(correction);
+  const stream = effectivePunches_(runtimeConfig, employeeId)
+    .filter(function (punch) { return punch.punchType === "in" || punch.punchType === "out"; })
+    .map(function (punch) { return { type: punch.punchType, ms: punchInstantMs_(punch) }; })
+    .filter(function (item) { return isFinite(item.ms); });
+  if (stream.some(function (item) { return item.ms === instant; })) throw new Error("Punch conflict at the same time: " + correction.time);
+  const before = stream.filter(function (item) { return item.ms < instant; }).sort(function (a, b) { return b.ms - a.ms; })[0];
+  const after = stream.filter(function (item) { return item.ms > instant; }).sort(function (a, b) { return a.ms - b.ms; })[0];
+  if (before && before.type === correction.punchType && instant - before.ms <= OPEN_SHIFT_MAX_MS) throw new Error("Punch conflict: consecutive " + correction.punchType + " events");
+  if (after && after.type === correction.punchType && after.ms - instant <= OPEN_SHIFT_MAX_MS) throw new Error("Punch conflict: consecutive " + correction.punchType + " events");
+  if (correction.punchType === "out" && before && before.type === "in" && instant - before.ms > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 16 hours");
+  if (correction.punchType === "in" && after && after.type === "out" && after.ms - instant > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 16 hours");
+}
+
 function requireValidPunches_(punches) {
   const conflict = punchWarnings_(punches).filter(function (warning) { return warning.indexOf('Incomplete') !== 0; })[0];
   if (conflict) throw new Error(conflict);
@@ -127,6 +227,7 @@ function validateEffectiveCorrection_(runtimeConfig, employeeId, correction) {
   if (!employeeId) throw new Error('Resolve correction employee ownership before approval');
   requireCompleteOwnership_(runtimeConfig, employeeId, correction.date, correction.date);
   requireValidPunches_(effectivePunches_(runtimeConfig, employeeId, correction.date).concat([correction]));
+  requireShiftConsistentCorrection_(runtimeConfig, employeeId, correction);
 }
 
 function correctionHeaders_() {

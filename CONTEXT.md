@@ -16,6 +16,14 @@ _Avoid_: Session, workday
 A Shift that has a clock-in Punch but no clock-out Punch yet. It decides whether an employee is currently working.
 _Avoid_: Active session, pending punch
 
+**Schedule**:
+The working hours an employee is expected to work on each weekday, belonging to the weekday it starts on. A Schedule day may end after midnight.
+_Avoid_: Roster, timetable
+
+**Request**:
+A Leave or a Correction that an employee submits and an admin approves or rejects.
+_Avoid_: Application, ticket
+
 **Correction**:
 A request to add, replace or revoke a Punch, submitted by an employee or entered directly by an admin, and reviewed as pending, approved, rejected or revoked.
 _Avoid_: Missed punch, amendment, fix

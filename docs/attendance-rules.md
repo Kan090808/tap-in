@@ -19,6 +19,17 @@ This document records the product rules provided on 2026-10-10. It is the refere
 - In the admin attendance view, coordinates must open their position on a map when clicked.
 - Administrators can export one employee's attendance records for one selected month.
 
+## Shifts
+
+Recorded in [ADR 0001](adr/0001-shift-based-attendance.md) and [ADR 0002](adr/0002-shift-pay-belongs-to-start-day.md).
+
+- A Shift runs from a clock-in to its matching clock-out and may cross midnight. An employee is working while they have an Open shift.
+- An Open shift older than 16 hours is a Missing clock-out: it stops counting as working, the next punch is a clock-in, and it waits for a Correction.
+- Payroll counts a Shift's hours, absence check, overtime multiplier and lunch deduction on the day the Shift started, so a Saturday 22:00 to Sunday 06:00 Shift is eight Saturday hours with no Sunday double-time. A month's report includes every Shift that started in that month.
+- A Missing clock-out counts as zero hours and shows a report warning until a Correction supplies the clock-out.
+- A work schedule day may end earlier than it starts, meaning it finishes the next morning, and may not be longer than 16 hours. The lunch deduction applies only when the Shift or schedule day actually covers 13:00–14:00.
+- A Correction is checked against the punches around it in time, across days. It cannot sit at the same minute as another punch, repeat the type of an adjacent punch within 16 hours, or make a Shift longer than 16 hours.
+
 ## Missed punches
 
 - An employee can request a missed punch. It enters the employee's attendance record only after administrator approval and has no location information.
@@ -54,7 +65,7 @@ This document records the product rules provided on 2026-10-10. It is the refere
 - Example: six worked hours plus four hours of approved half-day leave gives ten counted hours, including two overtime hours. Pay for the leave hours still follows the leave type (personal leave unpaid; annual and sick leave paid).
 - The 7.5-to-eight-hour full-day credit is used for attendance and deduction classification, not for overtime. Overtime uses actual worked hours plus approved leave hours. Example: 7.5 actual worked hours plus four approved leave hours gives 11.5 counted hours and 3.5 overtime hours. If that leave was not intended, an administrator checks with the employee and cancels it; the employee may also cancel it.
 - The base hourly rate is base monthly salary divided by 26, then divided by 8.
-- Ordinary overtime hours are paid at 1.5 times the base hourly rate. On Sundays, only hours above eight use a 2-times rate.
+- Ordinary overtime hours are paid at 1.5 times the base hourly rate. On Sundays, only hours above eight use a 2-times rate. A Shift counts as Sunday work only when it starts on a Sunday.
 - Administrators see a current calculation that updates when approved attendance or leave records change. There is no payroll finalization or lock.
 - Each employee has a configurable monthly base salary. Administrators can review the selected employee's monthly hours and calculated pay and export the month as CSV.
 - At month end, administrators can adjust hours, absence classification, and pay. Each adjustment records a reason and who made it.
