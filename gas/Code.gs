@@ -917,33 +917,28 @@ function validatePunchRequest_(request, runtimeConfig) {
   const requestId = normalizeText_(request.requestId);
   const originProtocol = normalizeText_(request.originProtocol).toLowerCase();
   const originHost = normalizeText_(request.originHost).toLowerCase();
+  const hasLatitude = normalizeText_(request.latitude) !== "";
+  const hasLongitude = normalizeText_(request.longitude) !== "";
+  const hasCoordinates = hasLatitude && hasLongitude;
+  const hasAccuracy = normalizeText_(request.accuracyMeters) !== "";
 
   if (!deviceUUID) {
     throw new Error("Missing device UUID");
   }
-  if (!ipAddress) {
-    throw new Error("Missing public IP");
-  }
-  if (normalizeText_(request.latitude) === "" || normalizeText_(request.longitude) === "") {
-    throw new Error("Location coordinates are required");
-  }
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+  if (hasLatitude !== hasLongitude) throw new Error("Both location coordinates are required");
+  if (!ipAddress && !hasCoordinates) throw new Error("Public IP or location coordinates are required");
+  if (hasCoordinates && (!Number.isFinite(latitude) || !Number.isFinite(longitude))) {
     throw new Error("Invalid geolocation coordinates");
   }
-  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+  if (hasCoordinates && (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180)) {
     throw new Error("Invalid geolocation coordinates");
   }
-  if (normalizeText_(request.accuracyMeters) === "" || !Number.isFinite(accuracyMeters) || accuracyMeters < 0) {
-    throw new Error("Missing GPS accuracy");
-  }
+  if (hasAccuracy && (!Number.isFinite(accuracyMeters) || accuracyMeters < 0)) throw new Error("Invalid GPS accuracy");
   if (!Number.isFinite(requestTimestamp)) {
     throw new Error("Missing request timestamp");
   }
   if (!requestId) {
     throw new Error("Missing request id");
-  }
-  if (accuracyMeters > runtimeConfig.maxGpsAccuracyMeters) {
-    throw new Error("GPS accuracy too low");
   }
   if (!originProtocol) {
     throw new Error("Missing protocol metadata");
@@ -951,8 +946,9 @@ function validatePunchRequest_(request, runtimeConfig) {
 
   request.deviceUUID = deviceUUID;
   request.ipAddress = ipAddress;
-  request.latitude = Number(latitude.toFixed(7));
-  request.longitude = Number(longitude.toFixed(7));
+  request.latitude = hasCoordinates ? Number(latitude.toFixed(7)) : "";
+  request.longitude = hasCoordinates ? Number(longitude.toFixed(7)) : "";
+  request.accuracyMeters = hasAccuracy ? Math.round(accuracyMeters) : "";
   request.requestTimestamp = Math.round(requestTimestamp);
   request.requestId = requestId;
   request.originProtocol = originProtocol;

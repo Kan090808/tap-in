@@ -104,6 +104,27 @@ test('punching without a session asks for sign-in before any location lookup or 
   assert.match(a.elements.get('auth-message').textContent,/sign in/i);
 });
 
+test('public IP permits desktop punching without geolocation',async()=>{
+  const a=app();
+  a.run('var locationCalls=0;var sent;getPublicIP=async()=>"1.2.3.4";getCurrentPosition=async()=>{locationCalls++;throw new Error("location unavailable")};fetchNetworkTimestamp=async()=>1;postToBackend=async p=>{sent=p;return {ok:true,serverTime:"2026-10-05T01:00:00.000Z",shift:{isOpen:true}}}');
+  await a.run('handlePunch()');
+  assert.equal(a.run('locationCalls'),1);
+  assert.equal(a.run('sent.latitude'),'');
+  assert.equal(a.run('sent.longitude'),'');
+  assert.equal(a.run('sent.accuracyMeters'),'');
+  assert.match(a.elements.get('punch-note').textContent,/Clocked in/);
+});
+
+test('GPS permits punching when public IP lookup fails',async()=>{
+  const a=app();
+  a.run('var sent;getPublicIP=async()=>{throw new Error("IP unavailable")};getCurrentPosition=async()=>({coords:{latitude:3,longitude:101,accuracy:5000}});fetchNetworkTimestamp=async()=>1;postToBackend=async p=>{sent=p;return {ok:true,serverTime:"2026-10-05T01:00:00.000Z",shift:{isOpen:true}}}');
+  await a.run('handlePunch()');
+  assert.equal(a.run('sent.ipAddress'),'');
+  assert.equal(a.run('sent.latitude'),3);
+  assert.equal(a.run('sent.accuracyMeters'),5000);
+  assert.match(a.elements.get('punch-note').textContent,/Clocked in/);
+});
+
 
 test('employee API requests carry session token and unrelated requests do not',async()=>{
   const a=app();const calls=[];
@@ -201,7 +222,7 @@ test('a punch the server rejects as out of step resyncs the screen to the server
 test('public IP timeout uses dual-stack fallback before submitting one punch',async()=>{
   const a=app();const lookups=[];const delays=[];const punches=[];
   a.context.setTimeout=(callback,delay)=>{delays.push(delay);return setTimeout(callback,0);};
-  a.context.navigator.geolocation={getCurrentPosition(resolve){resolve({coords:{latitude:1,longitude:1,accuracy:1}});}};
+  a.context.navigator.geolocation={getCurrentPosition(_resolve,reject){reject(new Error('location unavailable'));}};
   a.context.fetch=async(url,options)=>{
     lookups.push(url);
     if(url==='https://api.ipify.org?format=json') return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Object.assign(new Error('fetch is aborted'),{name:'AbortError'}))));
@@ -220,7 +241,7 @@ test('public IP timeout uses dual-stack fallback before submitting one punch',as
 test('all public IP timeouts send no punch and restore the button with actionable feedback',async()=>{
   const a=app();let lookups=0;
   a.context.setTimeout=callback=>setTimeout(callback,0);
-  a.context.navigator.geolocation={getCurrentPosition(resolve){resolve({coords:{latitude:1,longitude:1,accuracy:1}});}};
+  a.context.navigator.geolocation={getCurrentPosition(_resolve,reject){reject(new Error('location unavailable'));}};
   a.context.fetch=async(url,options)=>{
     assert.match(url,/^https:\/\/api(?:64)?\.ipify\.org/);
     lookups++;
@@ -229,7 +250,7 @@ test('all public IP timeouts send no punch and restore the button with actionabl
   await a.run('handlePunch()');
   assert.equal(lookups,2);
   const result=a.elements.get('punch-error').textContent;
-  assert.match(result,/Could not get your public IP address/);
+  assert.match(result,/Could not get your location or public IP address/);
   assert.match(result,/No punch was submitted/);
   assert.doesNotMatch(result,/fetch is aborted/);
   assert.equal(a.elements.get('punch-btn').disabled,false);

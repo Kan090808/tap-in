@@ -1138,15 +1138,6 @@ function getCurrentPosition() {
   });
 }
 
-function validateAccuracy(accuracy) {
-  if (!Number.isFinite(accuracy)) {
-    throw new Error("Location accuracy is too low. Try again outdoors.");
-  }
-  if (accuracy > state.maxGpsAccuracyMeters) {
-    throw new Error("Location accuracy is too low (" + Math.round(accuracy) + "m). Please try again.");
-  }
-}
-
 function toFixedNumber(value) {
   return Number(Number(value).toFixed(7));
 }
@@ -1287,14 +1278,22 @@ async function handlePunch() {
 
     if (CONFIG.DEMO_MODE) await fetchPublicConfig();
     setPunchNote(CONFIG.DEMO_MODE ? "Using simulated office IP and GPS..." : "Checking your location...");
-    const values = await Promise.all([getPublicIP(), getCurrentPosition()]);
-    const ip = values[0];
-    const position = values[1];
-    const latitude = position.coords.latitude;
-    const longitude = position.coords.longitude;
-    const accuracy = position.coords.accuracy;
-
-    validateAccuracy(accuracy);
+    const locationProof = await Promise.any([
+      getPublicIP().then(function (ip) { return { ip: ip, position: null }; }),
+      getCurrentPosition().then(function (position) { return { ip: "", position: position }; })
+    ]).catch(function () {
+      throw new Error("Could not get your location or public IP address. No punch was submitted.");
+    });
+    const ip = locationProof.ip;
+    const position = locationProof.position;
+    let latitude = "";
+    let longitude = "";
+    let accuracy = "";
+    if (position) {
+      latitude = position.coords.latitude;
+      longitude = position.coords.longitude;
+      accuracy = position.coords.accuracy;
+    }
     const requestTimestamp = await fetchNetworkTimestamp();
 
     setPunchNote(punchType === "in" ? "Clocking in..." : "Clocking out...");
@@ -1305,9 +1304,9 @@ async function handlePunch() {
       requestTimestamp: requestTimestamp,
       deviceUUID: deviceUUID,
       ipAddress: ip,
-      latitude: toFixedNumber(latitude),
-      longitude: toFixedNumber(longitude),
-      accuracyMeters: Math.round(accuracy),
+      latitude: latitude === "" ? "" : toFixedNumber(latitude),
+      longitude: longitude === "" ? "" : toFixedNumber(longitude),
+      accuracyMeters: accuracy === "" ? "" : Math.round(accuracy),
       originProtocol: window.location.protocol.replace(":", ""),
       originHost: window.location.hostname,
       userAgent: navigator.userAgent,

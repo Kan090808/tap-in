@@ -68,16 +68,29 @@ test('paired punches deduct only the 13:00–14:00 lunch overlap on weekdays', (
   assert.equal(pairedWorkHours(pair('13:00', '18:00'), 1), 4);
 });
 
-test('punch validation rejects missing coordinates and GPS accuracy', () => {
+test('punch validation accepts either public IP or GPS', () => {
   const validate = vm.runInContext('validatePunchRequest_', context);
   const request = {
     deviceUUID: 'device-1', ipAddress: '203.0.113.10', latitude: 3.14,
     longitude: 101.69, accuracyMeters: 25, requestTimestamp: Date.now(),
     requestId: 'request-1', originProtocol: 'https', originHost: 'example.com',
   };
-  const config = { maxGpsAccuracyMeters: 120 };
-  assert.throws(() => validate({ ...request, latitude: '' }, config), /Location coordinates are required/);
-  assert.throws(() => validate({ ...request, longitude: '' }, config), /Location coordinates are required/);
-  assert.throws(() => validate({ ...request, accuracyMeters: '' }, config), /Missing GPS accuracy/);
+  const config = { officeStaticIp: '203.0.113.10', maxGpsAccuracyMeters: 120 };
+  assert.doesNotThrow(() => validate({ ...request, latitude: '', longitude: '', accuracyMeters: '' }, config));
+  assert.doesNotThrow(() => validate({ ...request, ipAddress: '', accuracyMeters: 5000 }, config));
+  assert.throws(() => validate({ ...request, ipAddress: '', latitude: '', longitude: '', accuracyMeters: '' }, config), /Public IP or location coordinates are required/);
+  assert.throws(() => validate({ ...request, ipAddress: '', longitude: '' }, config), /Both location coordinates are required/);
   assert.doesNotThrow(() => validate({ ...request, latitude: 0, longitude: 0 }, config));
+});
+
+test('any public IP permits desktop punches without GPS', () => {
+  const validate = vm.runInContext('validatePunchRequest_', context);
+  const request = {
+    deviceUUID: 'device-1', ipAddress: '203.0.113.10', latitude: '', longitude: '',
+    accuracyMeters: '', requestTimestamp: Date.now(), requestId: 'request-1',
+    originProtocol: 'https', originHost: 'example.com',
+  };
+  assert.doesNotThrow(() => validate(request, { officeStaticIp: '198.51.100.20', maxGpsAccuracyMeters: 120 }));
+  assert.equal(request.latitude, '');
+  assert.equal(request.longitude, '');
 });
