@@ -196,6 +196,7 @@ function handlePunch_(request, runtimeConfig) {
     isRegistered: true,
     employeeName: employeeName,
     punchType: punchType,
+    shift: { isOpen: punchType === "in", startedAt: punchType === "in" ? serverTime.toISOString() : "", missingClockOut: false },
     punchMessage: employeeName + (punchType === "out" ? " punched out successfully" : " punched in successfully")
   });
 }
@@ -206,9 +207,10 @@ function validatePunchSequence_(runtimeConfig, employeeName, deviceUUID, punchTy
   const time = Utilities.formatDate(now, "Asia/Taipei", "HH:mm");
   const stream = effectivePunches_(runtimeConfig, employee.employeeId, date);
   requireCompleteOwnership_(runtimeConfig, employee.employeeId, date, date);
+  const shift = employeeShiftState_(runtimeConfig, employee.employeeId, now);
+  if (punchType === "out" && !shift.isOpen) throw new Error("Clock in before clocking out");
+  if (punchType === "in" && shift.isOpen) throw new Error("You are already clocked in");
   requireValidPunches_(stream.concat([{time:time,punchType:punchType}]));
-  const earlier = stream.filter(function (punch) { return punch.time <= time; });
-  if (punchType === "out" && (!earlier.length || earlier[earlier.length-1].punchType !== "in")) throw new Error("Clock in before clocking out");
 }
 
 function handleAdminLogin_(request, runtimeConfig) {
@@ -888,7 +890,8 @@ function handleEmployeeResolveSession_(request, runtimeConfig) {
   if (request.employeeToken) {
     try { requireEmployeeSession_(request, runtimeConfig); authenticated = true; } catch (_error) {}
   }
-  return jsonResponse_(true, "Employee session resolved", { isRegistered: true, employeeName: employee.name, deviceUUID: deviceUUID, requiresPasswordSetup: !employeeCredential_(employee.employeeId), isAuthenticated: authenticated });
+  const now = new Date();
+  return jsonResponse_(true, "Employee session resolved", { isRegistered: true, employeeName: employee.name, deviceUUID: deviceUUID, requiresPasswordSetup: !employeeCredential_(employee.employeeId), isAuthenticated: authenticated, serverTime: now.toISOString(), shift: authenticated ? employeeShiftState_(runtimeConfig, employee.employeeId, now) : null });
 }
 
 function parseRequest_(e) {

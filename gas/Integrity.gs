@@ -97,6 +97,21 @@ function punchWarnings_(punches) {
   return warnings;
 }
 
+const OPEN_SHIFT_MAX_MS = 16 * 60 * 60 * 1000;
+
+// An employee's current Shift state: an Open shift is a clock-in with no clock-out yet.
+// If it is older than OPEN_SHIFT_MAX_MS it is a Missing clock-out and no longer counts as working.
+function employeeShiftState_(runtimeConfig, employeeId, now) {
+  const closed = { isOpen: false, startedAt: "", missingClockOut: false };
+  const typed = effectivePunches_(runtimeConfig, employeeId).filter(function (punch) { return punch.punchType === "in" || punch.punchType === "out"; });
+  const last = typed[typed.length - 1];
+  if (!last || last.punchType !== "in") return closed;
+  const startedMs = Date.parse(last.date + "T" + last.time + ":00+08:00");
+  if (!isFinite(startedMs)) return closed;
+  const expired = now.getTime() - startedMs > OPEN_SHIFT_MAX_MS;
+  return { isOpen: !expired, startedAt: new Date(startedMs).toISOString(), missingClockOut: expired };
+}
+
 function requireValidPunches_(punches) {
   const conflict = punchWarnings_(punches).filter(function (warning) { return warning.indexOf('Incomplete') !== 0; })[0];
   if (conflict) throw new Error(conflict);

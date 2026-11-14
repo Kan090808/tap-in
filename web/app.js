@@ -15,7 +15,9 @@ const CONFIG = {
   }
 };
 
+const OPEN_SHIFT_MAX_MS = 16 * 60 * 60 * 1000;
 const EMPLOYEE_MODES = ["punch", "leave", "calendar", "correction"];
+const SUBPAGE_TITLES = { leave: "Leave", calendar: "Calendar", correction: "Correction" };
 const EMPLOYEE_SESSION_ACTIONS = ["punch", "submitLeave", "employeeGetCalendar", "employeeGetLeaveRequests", "employeeCancelLeave", "employeeSubmitCorrection", "employeeGetCorrections", "employeeLogout"];
 const ADMIN_VIEWS = ["employees", "config", "logs", "leaves", "calendar", "schedules", "corrections", "payroll"];
 
@@ -32,6 +34,10 @@ const state = {
   employeeMode: getEmployeeMode(),
   adminView: getAdminView(),
   punchBusy: false,
+  shift: null,
+  serverOffsetMs: 0,
+  entryToken: 0,
+  stageTimer: 0,
   leaveRows: [],
   leaveCursor: "",
   leaveQuery: 0,
@@ -44,17 +50,27 @@ const ui = {
   logoutBtn: document.getElementById("portal-logout-btn"),
   installBtn: document.getElementById("install-btn"),
   installHint: document.getElementById("install-hint"),
-  deviceIdValue: document.getElementById("device-id-value"),
-  copyDeviceIdBtn: document.getElementById("copy-device-id-btn"),
-  deviceIdCopyStatus: document.getElementById("device-id-copy-status"),
+  adminTopbar: document.getElementById("admin-topbar"),
+  stage: document.getElementById("stage"),
+  menuBtn: document.getElementById("menu-btn"),
+  menuPanel: document.getElementById("menu-panel"),
+  menuInstallBtn: document.getElementById("menu-install-btn"),
+  menuInstallHint: document.getElementById("menu-install-hint"),
+  menuLogoutBtn: document.getElementById("menu-logout-btn"),
+  stateName: document.getElementById("state-name"),
+  stateHeadline: document.getElementById("state-headline"),
+  stateDetail: document.getElementById("state-detail"),
+  punchNote: document.getElementById("punch-note"),
+  punchError: document.getElementById("punch-error"),
+  authName: document.getElementById("auth-name"),
+  authMessage: document.getElementById("auth-message"),
+  errorDetail: document.getElementById("error-detail"),
+  retryBtn: document.getElementById("retry-btn"),
+  subpageTitle: document.getElementById("subpage-title"),
   portalLogin: document.getElementById("portal-login"),
   portalStatus: document.getElementById("portal-status"),
   portalResult: document.getElementById("portal-result"),
-  employeeRoleTab: document.getElementById("employee-role-tab"),
-  adminRoleTab: document.getElementById("admin-role-tab"),
-  employeeLoginPanel: document.getElementById("employee-login-panel"),
   adminLoginPanel: document.getElementById("admin-login-panel"),
-  employeeLoginBtn: document.getElementById("employee-login-btn"),
   employeeAuthForm: document.getElementById("employee-auth-form"),
   employeeAuthTitle: document.getElementById("employee-auth-title"),
   employeeAuthHint: document.getElementById("employee-auth-hint"),
@@ -62,25 +78,12 @@ const ui = {
   employeeConfirmLabel: document.getElementById("employee-confirm-label"),
   employeeConfirmPassword: document.getElementById("employee-confirm-password"),
   employeeAuthSubmit: document.getElementById("employee-auth-submit"),
-  employeeAuthCancel: document.getElementById("employee-auth-cancel"),
   loginForm: document.getElementById("login-form"),
   loginBtn: document.getElementById("login-btn"),
   usernameInput: document.getElementById("username-input"),
   passwordInput: document.getElementById("password-input"),
   employeeShell: document.getElementById("employee-shell"),
-  modePunchLink: document.getElementById("mode-punch-link"),
-  modeLeaveLink: document.getElementById("mode-leave-link"),
-  modeCalendarLink: document.getElementById("mode-calendar-link"),
-  modeCorrectionLink: document.getElementById("mode-correction-link"),
-  nameText: document.getElementById("name-text"),
-  deviceText: document.getElementById("device-text"),
   punchBtn: document.getElementById("punch-btn"),
-  punchOutBtn: document.getElementById("punch-out-btn"),
-  quickPunch: document.getElementById("quick-punch"),
-  quickInBtn: document.getElementById("quick-in-btn"),
-  quickOutBtn: document.getElementById("quick-out-btn"),
-  quickStatus: document.getElementById("quick-status"),
-  quickResult: document.getElementById("quick-result"),
   leaveArea: document.getElementById("leave-area"),
   leaveTypeSelect: document.getElementById("leave-type"),
   leaveStartInput: document.getElementById("leave-start"),
@@ -301,16 +304,22 @@ function setFeedback(element, text, isError) {
   }
 }
 
+function setAuthMessage(text, isError) {
+  const element = ui.authMessage;
+  if (!element) return;
+  element.textContent = String(text || "");
+  element.hidden = !text;
+  element.classList.toggle("stage-error", Boolean(isError));
+  element.classList.toggle("stage-note", !isError);
+}
+
 function setBusy(isBusy) {
-  if (ui.employeeLoginBtn) {
-    ui.employeeLoginBtn.disabled = isBusy;
-  }
-  [ui.employeeAuthSubmit, ui.employeeAuthCancel, ui.employeePassword, ui.employeeConfirmPassword].forEach(function (element) {
+  [ui.employeeAuthSubmit, ui.employeePassword, ui.employeeConfirmPassword].forEach(function (element) {
     if (element) element.disabled = isBusy;
   });
-  if (ui.punchBtn) {
-    ui.punchBtn.disabled = isBusy || state.punchBusy;
-    ui.punchBtn.textContent = isBusy ? "Working..." : "Clock in";
+  if (ui.employeeAuthSubmit) {
+    if (isBusy) ui.employeeAuthSubmit.setAttribute("aria-busy", "true");
+    else ui.employeeAuthSubmit.removeAttribute("aria-busy");
   }
   if (ui.leaveBtn) {
     ui.leaveBtn.disabled = isBusy;
@@ -446,7 +455,9 @@ async function resolveEmployeeSession() {
     requiresPasswordSetup: data.requiresPasswordSetup === true,
     isAuthenticated: data.isAuthenticated === true,
     token: data.isAuthenticated && session ? session.token : "",
-    expiresAt: session ? session.expiresAt : ""
+    expiresAt: session ? session.expiresAt : "",
+    shift: data.shift || null,
+    serverTime: data.serverTime || ""
   };
 }
 
@@ -529,7 +540,140 @@ function updateTopbar() {
   if (ui.portalApp) {
     ui.portalApp.classList.toggle("is-admin", state.sessionRole === "admin");
   }
-  if (ui.quickPunch) ui.quickPunch.hidden = state.sessionRole === "admin";
+  const adminView = state.sessionRole === "admin" || (state.sessionRole === "" && state.activeRoleTab === "admin");
+  document.body.dataset.view = adminView ? "admin" : "employee";
+  if (ui.adminTopbar) ui.adminTopbar.hidden = !adminView;
+  if (ui.menuLogoutBtn) ui.menuLogoutBtn.hidden = state.sessionRole !== "employee";
+}
+
+function setStage(name) {
+  if (!ui.stage) return;
+  ui.stage.hidden = !name;
+  if (name) ui.stage.dataset.state = name;
+  document.body.dataset.stage = name || "none";
+  // The first real screen appears instantly; color transitions only apply to later state changes.
+  if (name && name !== "loading" && !ui.stage.classList.contains("is-animated")) {
+    window.requestAnimationFrame(function () {
+      window.requestAnimationFrame(function () { ui.stage.classList.add("is-animated"); });
+    });
+  }
+  const themeColor = document.querySelector('meta[name="theme-color"]');
+  if (themeColor) themeColor.setAttribute("content", name === "working" ? "#173e35" : "#f4f8f7");
+  if (name !== "working" && name !== "out") closeMenu();
+  syncStageTimer();
+}
+
+function closeMenu() {
+  if (!ui.menuPanel || ui.menuPanel.hidden) return;
+  ui.menuPanel.hidden = true;
+  if (ui.menuBtn) ui.menuBtn.setAttribute("aria-expanded", "false");
+}
+
+function toggleMenu() {
+  if (!ui.menuPanel) return;
+  const open = ui.menuPanel.hidden;
+  ui.menuPanel.hidden = !open;
+  if (ui.menuBtn) ui.menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+function serverNow() {
+  return Date.now() + state.serverOffsetMs;
+}
+
+function applyShift(shift, serverTime) {
+  state.shift = shift && typeof shift === "object"
+    ? { isOpen: shift.isOpen === true, startedAt: String(shift.startedAt || ""), missingClockOut: shift.missingClockOut === true }
+    : null;
+  const serverMs = Date.parse(serverTime);
+  if (Number.isFinite(serverMs)) state.serverOffsetMs = serverMs - Date.now();
+}
+
+function formatClock(ms) {
+  return new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function formatElapsed(ms) {
+  const totalMinutes = Math.max(0, Math.floor(ms / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return hours ? hours + "h " + String(minutes).padStart(2, "0") + "m" : minutes + "m";
+}
+
+function renderStateDetail() {
+  const detail = ui.stateDetail;
+  if (!detail) return;
+  const shift = state.shift;
+  const startedMs = shift ? Date.parse(shift.startedAt) : NaN;
+  if (shift && shift.isOpen && Number.isFinite(startedMs)) {
+    const elapsed = serverNow() - startedMs;
+    if (elapsed > OPEN_SHIFT_MAX_MS) {
+      state.shift = { isOpen: false, startedAt: shift.startedAt, missingClockOut: true };
+      renderPunchStage();
+      return;
+    }
+    detail.textContent = "Since " + formatClock(startedMs) + " · " + formatElapsed(elapsed);
+    return;
+  }
+  detail.textContent = "";
+  if (shift && shift.missingClockOut && Number.isFinite(startedMs)) {
+    const day = new Date(startedMs).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+    detail.append("No clock-out was recorded for your shift on " + day + ". ");
+    const link = document.createElement("a");
+    link.href = "./index.html?mode=correction";
+    link.dataset.employeeMode = "correction";
+    link.textContent = "Request a correction";
+    detail.append(link);
+    return;
+  }
+  detail.textContent = "Tap below when you start work.";
+}
+
+function renderPunchStage() {
+  const working = Boolean(state.shift && state.shift.isOpen);
+  setStage(working ? "working" : "out");
+  if (ui.stateName) ui.stateName.textContent = (state.employeeBinding && state.employeeBinding.employeeName) || "";
+  if (ui.stateHeadline) ui.stateHeadline.textContent = working ? "Working" : "Off the clock";
+  if (ui.punchBtn) {
+    ui.punchBtn.textContent = working ? "Clock out" : "Clock in";
+    ui.punchBtn.disabled = state.punchBusy;
+  }
+  renderStateDetail();
+}
+
+function syncStageTimer() {
+  const running = Boolean(ui.stage && !ui.stage.hidden && ui.stage.dataset.state === "working");
+  if (running && !state.stageTimer) {
+    state.stageTimer = window.setInterval(renderStateDetail, 30000);
+  } else if (!running && state.stageTimer) {
+    window.clearInterval(state.stageTimer);
+    state.stageTimer = 0;
+  }
+}
+
+function setPunchNote(text) {
+  if (!ui.punchNote) return;
+  ui.punchNote.textContent = String(text || "");
+  ui.punchNote.hidden = !text;
+}
+
+function setPunchError(text) {
+  if (!ui.punchError) return;
+  ui.punchError.textContent = String(text || "");
+  ui.punchError.hidden = !text;
+}
+
+function showStageError(message) {
+  if (ui.errorDetail) ui.errorDetail.textContent = message || "Something went wrong. Try again.";
+  setStage("error");
+}
+
+function navigateEmployee(mode) {
+  if (state.sessionRole !== "employee") return;
+  state.employeeMode = EMPLOYEE_MODES.indexOf(mode) >= 0 ? mode : "punch";
+  closeMenu();
+  renderEmployeeShell();
+  updateUrlForEmployeeMode(state.employeeMode);
+  window.scrollTo(0, 0);
 }
 
 function updateVisibleTabs(role) {
@@ -550,12 +694,10 @@ function showPortalLogin(role, options) {
 
   state.sessionRole = "";
   state.employeeBinding = null;
+  state.shift = null;
   resetEmployeeAuth();
   updateVisibleTabs("");
 
-  if (ui.portalLogin) {
-    ui.portalLogin.hidden = false;
-  }
   if (ui.employeeShell) {
     ui.employeeShell.hidden = true;
   }
@@ -564,19 +706,51 @@ function showPortalLogin(role, options) {
   }
 
   setRoleTabActive(nextRole);
-  setPortalStatus(settings.status || (nextRole === "admin" ? "Sign in as an admin" : "Sign in with a registered device"));
-  setPortalResult(settings.result || "", Boolean(settings.isError));
   updateTopbar();
+
+  if (nextRole === "admin") {
+    if (ui.portalLogin) ui.portalLogin.hidden = false;
+    setStage(null);
+    setPortalStatus(settings.status || "Sign in as an admin");
+    setPortalResult(settings.result || "", Boolean(settings.isError));
+    return;
+  }
+  if (ui.portalLogin) ui.portalLogin.hidden = true;
+  void showEmployeeEntry(settings);
+}
+
+// Decides which signed-out screen an employee sees: new device, set password, or sign in.
+async function showEmployeeEntry(settings) {
+  const token = ++state.entryToken;
+  setStage("loading");
+  try {
+    const binding = await resolveEmployeeSession();
+    if (token !== state.entryToken || state.sessionRole) return;
+    if (!binding.isRegistered) {
+      clearEmployeeSession();
+      setStoredPortalRole("");
+      setStage("unregistered");
+      return;
+    }
+    if (binding.isAuthenticated) {
+      enterEmployeePortal(binding);
+      return;
+    }
+    clearEmployeeSession();
+    setStoredPortalRole("");
+    showEmployeeAuth(binding.requiresPasswordSetup ? "setup" : "login", binding.employeeName);
+    if (settings && settings.result) setAuthMessage(settings.result, Boolean(settings.isError));
+  } catch (error) {
+    if (token !== state.entryToken || state.sessionRole) return;
+    showStageError(error.message || "Could not reach the server.");
+  }
 }
 
 function renderEmployeeShell() {
   const mode = EMPLOYEE_MODES.indexOf(state.employeeMode) >= 0 ? state.employeeMode : "punch";
-  setEmployeeModeActive(mode);
+  const home = mode === "punch";
 
-  if (ui.punchBtn) {
-    ui.punchBtn.hidden = mode !== "punch";
-  }
-  if (ui.punchOutBtn) ui.punchOutBtn.hidden = mode !== "punch";
+  if (ui.employeeShell) ui.employeeShell.hidden = home;
   if (ui.leaveArea) {
     ui.leaveArea.hidden = mode !== "leave";
   }
@@ -584,19 +758,24 @@ function renderEmployeeShell() {
     ui.calendarArea.hidden = mode !== "calendar";
   }
   if (ui.correctionArea) ui.correctionArea.hidden = mode !== "correction";
+  if (ui.subpageTitle && !home) ui.subpageTitle.textContent = SUBPAGE_TITLES[mode];
 
-  if (mode === "punch") {
-    setEmployeeStatus("Ready");
-  } else if (mode === "leave") {
+  if (home) {
+    renderPunchStage();
+    return;
+  }
+  setStage(null);
+  setEmployeeResult("", false);
+  if (mode === "leave") {
     setEmployeeStatus("Complete the leave form to submit a request");
+    void loadEmployeeLeaves();
   } else if (mode === "calendar") {
     setEmployeeStatus("Loading your calendar...");
     loadEmployeeCalendar();
   } else if (mode === "correction") {
-    setEmployeeStatus("Request a missed punch");
+    setEmployeeStatus("Request a correction for a missing or wrong punch");
     void loadEmployeeCorrections();
   }
-  if (mode === "leave") void loadEmployeeLeaves();
 }
 
 function renderAdminShell() {
@@ -660,19 +839,14 @@ function enterEmployeePortal(binding) {
   if (ui.portalLogin) {
     ui.portalLogin.hidden = true;
   }
-  if (ui.employeeShell) {
-    ui.employeeShell.hidden = false;
-  }
   if (ui.adminShell) {
     ui.adminShell.hidden = true;
   }
 
-  if (ui.nameText) {
-    ui.nameText.textContent = binding.employeeName || "Identified automatically";
-  }
-  if (ui.deviceText) {
-    ui.deviceText.textContent = "Device UUID: " + (binding.deviceUUID || getOrCreateDeviceUUID());
-  }
+  applyShift(binding.shift, binding.serverTime);
+  setAuthMessage("", false);
+  setPunchError("");
+  setPunchNote("");
 
   if (state.employeeMode === "calendar") {
     initEmpCalSelects(empCalYear, empCalMonth);
@@ -764,25 +938,33 @@ function isIosSafari() {
   return isIos && isSafari;
 }
 
+function installButtons() {
+  return [ui.installBtn, ui.menuInstallBtn].filter(Boolean);
+}
+
 function setInstallHint(text) {
-  if (!ui.installHint) {
-    return;
-  }
   const value = String(text || "").trim();
-  ui.installHint.textContent = value;
-  ui.installHint.hidden = value.length === 0;
+  [ui.installHint, ui.menuInstallHint].forEach(function (hint) {
+    if (!hint) return;
+    hint.textContent = value;
+    hint.hidden = value.length === 0;
+  });
+}
+
+function setInstallButtons(visible, enabled) {
+  installButtons().forEach(function (button) {
+    button.hidden = !visible;
+    button.disabled = !enabled;
+  });
 }
 
 function hideInstallEntry() {
-  if (ui.installBtn) {
-    ui.installBtn.hidden = true;
-    ui.installBtn.disabled = false;
-  }
+  setInstallButtons(false, true);
   setInstallHint("");
 }
 
 function initInstallEntry() {
-  if (!ui.installBtn) {
+  if (!installButtons().length) {
     return;
   }
   if (isStandaloneMode()) {
@@ -790,16 +972,16 @@ function initInstallEntry() {
     return;
   }
 
-  ui.installBtn.hidden = true;
-  ui.installBtn.disabled = true;
+  setInstallButtons(false, false);
   setInstallHint("");
 
   if (isIosSafari()) {
-    ui.installBtn.hidden = false;
-    ui.installBtn.disabled = false;
+    setInstallButtons(true, true);
     setInstallHint("On iOS, tap Share, then Add to Home Screen");
-    ui.installBtn.addEventListener("click", function () {
-      setInstallHint("In Safari, tap Share, then Add to Home Screen");
+    installButtons().forEach(function (button) {
+      button.addEventListener("click", function () {
+        setInstallHint("In Safari, tap Share, then Add to Home Screen");
+      });
     });
     return;
   }
@@ -807,8 +989,7 @@ function initInstallEntry() {
   window.addEventListener("beforeinstallprompt", function (event) {
     event.preventDefault();
     state.deferredInstallPrompt = event;
-    ui.installBtn.hidden = false;
-    ui.installBtn.disabled = false;
+    setInstallButtons(true, true);
     setInstallHint("Add TapIn to your Home Screen for quick access");
   });
 
@@ -824,22 +1005,23 @@ function initInstallEntry() {
     }
   });
 
-  ui.installBtn.addEventListener("click", async function () {
-    if (!state.deferredInstallPrompt) {
-      setInstallHint("This browser did not offer an install prompt. Try Chrome or Edge.");
-      return;
-    }
-    const promptEvent = state.deferredInstallPrompt;
-    state.deferredInstallPrompt = null;
-    await promptEvent.prompt();
-    const choice = await promptEvent.userChoice;
-    if (choice && choice.outcome === "accepted") {
-      hideInstallEntry();
-      return;
-    }
-    ui.installBtn.hidden = false;
-    ui.installBtn.disabled = false;
-    setInstallHint("Installation canceled. You can try again.");
+  installButtons().forEach(function (button) {
+    button.addEventListener("click", async function () {
+      if (!state.deferredInstallPrompt) {
+        setInstallHint("This browser did not offer an install prompt. Try Chrome or Edge.");
+        return;
+      }
+      const promptEvent = state.deferredInstallPrompt;
+      state.deferredInstallPrompt = null;
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice && choice.outcome === "accepted") {
+        hideInstallEntry();
+        return;
+      }
+      setInstallButtons(true, true);
+      setInstallHint("Installation canceled. You can try again.");
+    });
   });
 }
 
@@ -904,26 +1086,6 @@ function toFixedNumber(value) {
   return Number(Number(value).toFixed(7));
 }
 
-function formatNetworkTime(value) {
-  const time = new Date(value);
-  if (Number.isNaN(time.getTime())) {
-    return String(value || "Unknown");
-  }
-  return time.toLocaleString("en-GB", { hour12: false });
-}
-
-function resolvePunchMessage(result) {
-  const baseMessage = result.punchMessage
-    ? result.punchMessage
-    : result.employeeName
-      ? result.employeeName + (result.punchType === "out" ? " clock-out successful" : " clock-in successful")
-      : (result.punchType === "out" ? "Clock-out successful" : "Clock-in successful");
-  if (result.serverTime) {
-    return baseMessage + (CONFIG.DEMO_MODE ? " (demo time: " : " (server time: ") + formatNetworkTime(result.serverTime) + ")";
-  }
-  return baseMessage;
-}
-
 async function maybeNotifyArrival(locationStatus) {
   if (CONFIG.DEMO_MODE || !("Notification" in window) || locationStatus !== "Office") {
     return;
@@ -941,19 +1103,18 @@ async function maybeNotifyArrival(locationStatus) {
 
 function resetEmployeeAuth() {
   state.employeeAuthMode = "";
-  if (ui.employeeAuthForm) ui.employeeAuthForm.hidden = true;
-  if (ui.employeeLoginBtn) ui.employeeLoginBtn.hidden = false;
   if (ui.employeePassword) ui.employeePassword.value = "";
   if (ui.employeeConfirmPassword) ui.employeeConfirmPassword.value = "";
+  setAuthMessage("", false);
 }
 
-function showEmployeeAuth(mode) {
+function showEmployeeAuth(mode, employeeName) {
   state.employeeAuthMode = mode;
   const setup = mode === "setup";
-  ui.employeeAuthForm.hidden = false;
-  ui.employeeLoginBtn.hidden = true;
-  ui.employeeAuthTitle.textContent = setup ? "Set your password" : "Enter your password";
-  ui.employeeAuthHint.textContent = setup ? "Use 8–128 characters. After setting your password, sign in again." : "Enter the password for the employee registered to this device.";
+  setStage(setup ? "setup" : "signin");
+  if (ui.authName) ui.authName.textContent = employeeName || "";
+  ui.employeeAuthTitle.textContent = setup ? "Set your password" : "Sign in";
+  ui.employeeAuthHint.textContent = setup ? "Use 8–128 characters. You will use it to sign in." : "";
   ui.employeePassword.autocomplete = setup ? "new-password" : "current-password";
   ui.employeeConfirmLabel.hidden = !setup;
   ui.employeeConfirmPassword.required = setup;
@@ -961,43 +1122,8 @@ function showEmployeeAuth(mode) {
   ui.employeeAuthSubmit.textContent = setup ? "Set password" : "Sign in";
   ui.employeePassword.value = "";
   ui.employeeConfirmPassword.value = "";
+  setAuthMessage("", false);
   ui.employeePassword.focus();
-}
-
-async function handleEmployeeLogin() {
-  if (state.employeeAuthBusy) return;
-  state.employeeAuthBusy = true;
-  setBusy(true);
-  setPortalResult("", false);
-  setPortalStatus("Checking device registration...");
-  try {
-    const binding = await resolveEmployeeSession();
-    if (!binding.isRegistered) {
-      clearEmployeeSession();
-      setStoredPortalRole("");
-      showPortalLogin("employee", {
-        status: "This device is not registered",
-        result: "Copy the device ID above and send it to your admin to create your account.",
-        isError: true
-      });
-      return;
-    }
-    clearEmployeeSession();
-    setStoredPortalRole("");
-    showPortalLogin("employee");
-    showEmployeeAuth(binding.requiresPasswordSetup ? "setup" : "login");
-    setPortalStatus(binding.requiresPasswordSetup ? "Set a password to continue" : "Sign in with your password");
-  } catch (error) {
-    showPortalLogin("employee", {
-      status: "Employee sign-in failed",
-      result: error.message || "Unknown error",
-      isError: true
-    });
-  } finally {
-    state.employeeAuthBusy = false;
-    setBusy(false);
-    if (ui.employeeConfirmPassword) ui.employeeConfirmPassword.disabled = state.employeeAuthMode !== "setup";
-  }
 }
 
 async function handleEmployeeAuthSubmit(event) {
@@ -1006,17 +1132,16 @@ async function handleEmployeeAuthSubmit(event) {
   const setup = state.employeeAuthMode === "setup";
   const password = ui.employeePassword.value;
   if (password.length < 8 || password.length > 128) {
-    setPortalResult("Use a password with 8–128 characters", true);
+    setAuthMessage("Use a password with 8–128 characters", true);
     return;
   }
   if (setup && password !== ui.employeeConfirmPassword.value) {
-    setPortalResult("Passwords do not match", true);
+    setAuthMessage("Passwords do not match", true);
     return;
   }
   state.employeeAuthBusy = true;
   setBusy(true);
-  setPortalResult("", false);
-  setPortalStatus(setup ? "Setting your password..." : "Signing in...");
+  setAuthMessage("", false);
   try {
     const payload = { action: setup ? "employeeSetupPassword" : "employeeLogin", deviceUUID: getOrCreateDeviceUUID(), password: password };
     if (setup) payload.confirmPassword = ui.employeeConfirmPassword.value;
@@ -1024,69 +1149,70 @@ async function handleEmployeeAuthSubmit(event) {
     if (setup) {
       clearEmployeeSession();
       setStoredPortalRole("");
-      showEmployeeAuth("login");
-      setPortalStatus("Sign in with your new password");
-      setPortalResult("Password set. Sign in to continue.", false);
+      showEmployeeAuth("login", ui.authName ? ui.authName.textContent : "");
+      setAuthMessage("Password set. Sign in to continue.", false);
     } else {
       if (!data.token || !data.isAuthenticated) throw new Error("Could not verify your sign-in. Try again.");
       resetEmployeeAuth();
       enterEmployeePortal(data);
       setEmployeeResult("", false);
-      setEmployeeStatus("Signed in");
       updateUrlForEmployeeMode(state.employeeMode);
     }
   } catch (error) {
-    setPortalStatus(setup ? "Could not set password" : "Employee sign-in failed");
-    setPortalResult(error.message || "Unknown error", true);
+    setAuthMessage(error.message || "Unknown error", true);
   } finally {
     ui.employeePassword.value = "";
     ui.employeeConfirmPassword.value = "";
     state.employeeAuthBusy = false;
     setBusy(false);
     ui.employeeConfirmPassword.disabled = state.employeeAuthMode !== "setup";
+    if (state.employeeAuthMode) ui.employeePassword.focus();
   }
 }
 
-async function submitPunch(payload, quick) {
-  if (quick) ui.quickStatus.textContent = "Submitting punch...";
-  else setEmployeeStatus("Submitting punch...");
-  let result;
-  try { result = await postToBackend(payload); }
+async function submitPunch(payload) {
+  try { return await postToBackend(payload); }
   catch (error) { error.punchUnconfirmed = !error.backendRejected && !error.preSubmission; throw error; }
-  if (quick) ui.quickStatus.textContent = "Punch complete";
-  else setEmployeeStatus("Punch complete");
-  if (ui.nameText) {
-    ui.nameText.textContent = result.employeeName || "Identified automatically";
-  }
-  if (quick) setFeedback(ui.quickResult, resolvePunchMessage(result), false);
-  else setEmployeeResult(resolvePunchMessage(result), false);
-  if (state.employeeBinding) state.employeeBinding.lastPunchType = payload.punchType;
-  if (payload.punchType === "in") {
-    try { await maybeNotifyArrival(result.locationStatus); } catch (_error) { /* Optional notification cannot change a confirmed punch. */ }
-  }
 }
 
 function setPunchBusy(busy) {
   state.punchBusy = busy;
-  [ui.quickInBtn, ui.quickOutBtn, ui.punchBtn, ui.punchOutBtn].forEach(function (button) {
-    if (button) button.disabled = busy;
-  });
+  if (!ui.punchBtn) return;
+  ui.punchBtn.disabled = busy;
+  if (busy) ui.punchBtn.setAttribute("aria-busy", "true");
+  else ui.punchBtn.removeAttribute("aria-busy");
 }
 
-async function handlePunch(punchType, quick) {
+// The server's answer decides what the screen shows, so after a lost response we ask it instead of guessing.
+async function recoverUnconfirmedPunch(punchType) {
+  setPunchNote("Checking whether your punch went through...");
+  try {
+    const binding = await resolveEmployeeSession();
+    if (!binding.isAuthenticated) {
+      showPortalLogin("employee", { result: "Your session expired. Sign in again.", isError: true });
+      return;
+    }
+    applyShift(binding.shift, binding.serverTime);
+    renderPunchStage();
+    const recorded = Boolean(state.shift && state.shift.isOpen) === (punchType === "in");
+    if (recorded) setPunchNote(punchType === "in" ? "Your clock-in was recorded." : "Your clock-out was recorded.");
+    else { setPunchNote(""); setPunchError("Your punch was not recorded. Try again."); }
+  } catch (_error) {
+    setPunchNote("");
+    setPunchError("We could not confirm your last punch. Check your connection, then reopen the app to see your current status.");
+  }
+}
+
+async function handlePunch() {
   if (state.sessionRole !== "employee" || !getEmployeeSession()) {
-    showPortalLogin("employee", { status: "Please sign in before clocking in or out" });
-    if (ui.employeeLoginBtn) ui.employeeLoginBtn.focus();
+    showPortalLogin("employee", { result: "Sign in before clocking in or out", isError: true });
     return;
   }
-  if (state.punchBusy || state.sessionRole === "admin") return;
+  if (state.punchBusy) return;
+  const punchType = state.shift && state.shift.isOpen ? "out" : "in";
   setPunchBusy(true);
-  punchType = punchType === "out" ? "out" : "in";
-  quick = quick === true;
-  if (quick) {
-    ui.quickInBtn.disabled = ui.quickOutBtn.disabled = true;
-    setFeedback(ui.quickResult, "", false);
-  } else { setBusy(true); setEmployeeResult("", false); }
+  setPunchError("");
+  setPunchNote("");
 
   try {
     const deviceUUID = getOrCreateDeviceUUID();
@@ -1095,9 +1221,7 @@ async function handlePunch(punchType, quick) {
     }
 
     if (CONFIG.DEMO_MODE) await fetchPublicConfig();
-    const locationStatus = CONFIG.DEMO_MODE ? "Using simulated office IP and GPS..." : "Getting IP address and location...";
-    if (quick) ui.quickStatus.textContent = locationStatus;
-    else setEmployeeStatus(locationStatus);
+    setPunchNote(CONFIG.DEMO_MODE ? "Using simulated office IP and GPS..." : "Checking your location...");
     const values = await Promise.all([getPublicIP(), getCurrentPosition()]);
     const ip = values[0];
     const position = values[1];
@@ -1108,7 +1232,8 @@ async function handlePunch(punchType, quick) {
     validateAccuracy(accuracy);
     const requestTimestamp = await fetchNetworkTimestamp();
 
-    await submitPunch({
+    setPunchNote(punchType === "in" ? "Clocking in..." : "Clocking out...");
+    const result = await submitPunch({
       action: "punch",
       punchType: punchType,
       requestId: generateUUID(),
@@ -1121,17 +1246,39 @@ async function handlePunch(punchType, quick) {
       originProtocol: window.location.protocol.replace(":", ""),
       originHost: window.location.hostname,
       userAgent: navigator.userAgent,
-      appVersion: "1.3.0"
-    }, quick);
+      appVersion: "1.4.0"
+    });
+    applyShift(result.shift || { isOpen: punchType === "in", startedAt: result.serverTime || "", missingClockOut: false }, result.serverTime);
+    renderPunchStage();
+    const stamp = Number.isFinite(Date.parse(result.serverTime)) ? " at " + formatClock(Date.parse(result.serverTime)) : "";
+    setPunchNote((punchType === "in" ? "Clocked in" : "Clocked out") + stamp);
+    if (punchType === "in") {
+      try { await maybeNotifyArrival(result.locationStatus); } catch (_error) { /* Optional notification cannot change a confirmed punch. */ }
+    }
   } catch (error) {
-    const status = error.punchUnconfirmed ? "Punch result unconfirmed" : "Punch failed";
-    const message = error.punchUnconfirmed ? "The server response was lost. Check your calendar or ask your admin before trying again." : error.message || "An unknown error occurred";
-    if (quick) { ui.quickStatus.textContent = status; setFeedback(ui.quickResult, message, true); }
-    else { setEmployeeStatus(status); setEmployeeResult(message, true); }
+    if (error.punchUnconfirmed) {
+      await recoverUnconfirmedPunch(punchType);
+    } else if (/session|sign in/i.test(error.message || "")) {
+      showPortalLogin("employee", { result: error.message, isError: true });
+    } else {
+      setPunchNote("");
+      setPunchError(error.message || "An unknown error occurred");
+      if (/already clocked in|before clocking out/i.test(error.message || "")) await syncShiftFromServer();
+    }
   } finally {
-    if (quick) ui.quickInBtn.disabled = ui.quickOutBtn.disabled = false;
-    else setBusy(false);
     setPunchBusy(false);
+  }
+}
+
+// The screen was out of step with the server (for example a correction was approved); show the server's state.
+async function syncShiftFromServer() {
+  try {
+    const binding = await resolveEmployeeSession();
+    if (!binding.isAuthenticated) return;
+    applyShift(binding.shift, binding.serverTime);
+    renderPunchStage();
+  } catch (_error) {
+    // Keep the current screen; the error message above already tells the employee what happened.
   }
 }
 
@@ -1836,13 +1983,9 @@ function bindEvents() {
     if (action === "proof") void handleLeaveEvidence(requestId);
     else if (["approved", "rejected", "cancelled"].includes(action)) void handleLeaveAction(requestId, action);
   });
-  if (ui.modeCorrectionLink) ui.modeCorrectionLink.addEventListener("click", function (event) {
-    if (state.sessionRole !== "employee" || event.button !== 0 || event.metaKey || event.ctrlKey) return;
-    event.preventDefault(); state.employeeMode="correction"; renderEmployeeShell(); updateUrlForEmployeeMode("correction");
-  });
   if (ui.correctionForm) ui.correctionForm.addEventListener("submit", async function(event) {
     event.preventDefault();const value=document.getElementById("correction-time").value;
-    try { await postToBackend({action:"employeeSubmitCorrection",deviceUUID:getOrCreateDeviceUUID(),date:value.slice(0,10),time:value.slice(11,16),punchType:document.getElementById("correction-direction").value,reason:document.getElementById("correction-reason").value.trim()});ui.correctionForm.reset();setEmployeeResult("Missed punch request submitted",false);await loadEmployeeCorrections(); }
+    try { await postToBackend({action:"employeeSubmitCorrection",deviceUUID:getOrCreateDeviceUUID(),date:value.slice(0,10),time:value.slice(11,16),punchType:document.getElementById("correction-direction").value,reason:document.getElementById("correction-reason").value.trim()});ui.correctionForm.reset();setEmployeeResult("Correction request submitted",false);await loadEmployeeCorrections(); }
     catch(error){setEmployeeResult(error.message||"Could not submit request",true);}
   });
   const scheduleForm=document.getElementById("schedule-form");
@@ -1865,44 +2008,37 @@ function bindEvents() {
   });
   const payrollLoad=document.getElementById("payroll-load");if(payrollLoad)payrollLoad.onclick=function(){void loadPayroll().catch(function(e){setAdminResult(e.message,true);});};
   const payrollExport=document.getElementById("payroll-export");if(payrollExport)payrollExport.onclick=async function(){const employeeId=document.getElementById("payroll-employee").value;const parts=document.getElementById("payroll-month").value.split("-").map(Number);if(!employeeId||parts.length!==2)return;try{const data=await postToBackend({action:"adminExportMonthlyCsv",token:getAdminToken(),employeeId:employeeId,year:parts[0],month:parts[1]});const blob=new Blob([data.csv||""],{type:"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=data.fileName||"attendance.csv";a.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);}catch(e){setAdminResult(e.message,true);}};
-  if (ui.copyDeviceIdBtn) {
-    ui.copyDeviceIdBtn.addEventListener("click", async function () {
-      const deviceId = getOrCreateDeviceUUID();
+  document.querySelectorAll("[data-copy-device-id]").forEach(function (button) {
+    button.addEventListener("click", async function () {
+      const status = button.parentElement ? button.parentElement.querySelector("[data-copy-status]") : null;
       try {
-        await navigator.clipboard.writeText(deviceId);
-        ui.deviceIdCopyStatus.textContent = "Device ID copied. Send it to your admin.";
+        await navigator.clipboard.writeText(getOrCreateDeviceUUID());
+        if (status) status.textContent = "Device ID copied. Send it to your admin.";
       } catch (_error) {
-        ui.deviceIdCopyStatus.textContent = "Could not copy automatically. Press and hold the device ID above to copy it.";
+        if (status) status.textContent = "Could not copy automatically. Press and hold the Device ID to copy it.";
       }
     });
-  }
+  });
 
-  if (ui.employeeRoleTab) {
-    ui.employeeRoleTab.addEventListener("click", function () {
-      updateUrlForLogin("employee");
-      showPortalLogin("employee", {
-        status: "Sign in with a registered device"
-      });
-    });
-  }
-
-  if (ui.adminRoleTab) {
-    ui.adminRoleTab.addEventListener("click", function () {
-      updateUrlForLogin("admin");
-      showPortalLogin("admin", {
-        status: "Sign in as an admin"
-      });
-    });
-  }
-
-  if (ui.employeeLoginBtn) {
-    ui.employeeLoginBtn.addEventListener("click", handleEmployeeLogin);
-  }
   if (ui.employeeAuthForm) ui.employeeAuthForm.addEventListener("submit", handleEmployeeAuthSubmit);
-  if (ui.employeeAuthCancel) ui.employeeAuthCancel.addEventListener("click", function () {
-    resetEmployeeAuth();
-    setPortalStatus("Sign in with a registered device");
-    setPortalResult("", false);
+  if (ui.retryBtn) ui.retryBtn.addEventListener("click", function () { void retryEntry(); });
+  if (ui.menuBtn) ui.menuBtn.addEventListener("click", function (event) { event.stopPropagation(); toggleMenu(); });
+  if (ui.menuLogoutBtn) ui.menuLogoutBtn.addEventListener("click", function () { closeMenu(); void logoutCurrentSession(); });
+  document.addEventListener("click", function (event) {
+    if (ui.menuPanel && !ui.menuPanel.hidden && !ui.menuPanel.contains(event.target)) closeMenu();
+    const link = event.target.closest ? event.target.closest("a[data-employee-mode]") : null;
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigateEmployee(link.dataset.employeeMode);
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && ui.menuPanel && !ui.menuPanel.hidden) {
+      closeMenu();
+      if (ui.menuBtn) ui.menuBtn.focus();
+    }
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && ui.stage && ui.stage.dataset.state === "working") renderStateDetail();
   });
 
   if (ui.employeeForm) {
@@ -1967,10 +2103,7 @@ function bindEvents() {
     });
   }
 
-  if (ui.punchBtn) ui.punchBtn.addEventListener("click", function () { void handlePunch("in", false); });
-  if (ui.punchOutBtn) ui.punchOutBtn.addEventListener("click", function () { void handlePunch("out", false); });
-  if (ui.quickInBtn) ui.quickInBtn.addEventListener("click", function () { void handlePunch("in", true); });
-  if (ui.quickOutBtn) ui.quickOutBtn.addEventListener("click", function () { void handlePunch("out", true); });
+  if (ui.punchBtn) ui.punchBtn.addEventListener("click", function () { void handlePunch(); });
 
   if (ui.leaveBtn) {
     ui.leaveBtn.addEventListener("click", handleLeaveSubmit);
@@ -2149,8 +2282,6 @@ function initDemo() {
     ? "PNG, JPEG, WebP, or PDF. Demo limit: 512 KiB per file, 1.5 MiB total proof storage. Browser storage limits also apply."
     : "PNG, JPEG, WebP, or PDF, up to 5 MB.";
   if (!CONFIG.DEMO_MODE) return;
-  const quickHint = document.getElementById("quick-punch-hint");
-  if (quickHint) quickHint.textContent = "Sign in with this pre-registered demo device and your password before clocking in or out. IP and GPS are simulated; no permissions are needed.";
   const resetButton = document.getElementById("demo-reset-btn");
   if (resetButton) resetButton.addEventListener("click", async function () {
     if (!window.confirm("Reset all demo data in this browser to the sample data? Your device ID will be preserved. This cannot be undone.")) return;
@@ -2210,7 +2341,7 @@ async function restoreSessionFromStorage() {
 
 async function bootstrap() {
   initDemo();
-  if (ui.deviceIdValue) ui.deviceIdValue.textContent = getOrCreateDeviceUUID();
+  document.querySelectorAll("[data-device-id]").forEach(function (element) { element.textContent = getOrCreateDeviceUUID(); });
   if (!CONFIG.DEMO_MODE && !CONFIG.GAS_WEB_APP_URL) {
     setPortalResult("Set GAS_WEB_APP_URL in web/config.js first", true);
   }
@@ -2235,6 +2366,16 @@ async function bootstrap() {
   } finally {
     const loading = document.getElementById("portal-loading");
     if (loading) loading.hidden = true;
+  }
+}
+
+async function retryEntry() {
+  setStage("loading");
+  try {
+    if (CONFIG.DEMO_MODE || CONFIG.GAS_WEB_APP_URL) await fetchPublicConfig();
+    await restoreSessionFromStorage();
+  } catch (error) {
+    showStageError(error.message || "Could not reach the server.");
   }
 }
 

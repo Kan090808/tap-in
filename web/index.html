@@ -20,20 +20,23 @@
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./admin.css" />
   </head>
-  <body data-entry-role="employee">
+  <body data-entry-role="employee" data-view="employee" data-stage="loading">
     <main id="portal-app" class="app portal-app">
-      <aside id="demo-banner" class="demo-banner" aria-labelledby="demo-title" hidden>
-        <h2 id="demo-title">Demo · Browser-only workspace</h2>
-        <p>Explore every feature with sample data. Admin sign-in: <code>admin</code> / <code>demo-password</code>. This device is already registered as an employee.</p>
-        <p>All business data and proof files stay in this browser's localStorage. Nothing is sent to a server. Data is not shared across browsers and is lost if site storage is cleared. Do not enter real personal or confidential data.</p>
-        <p>Office IP and GPS are simulated; no location or notification permissions are requested. Time starts from your device clock and advances between punches so clock-in/out can be tried immediately.</p>
-        <button id="demo-reset-btn" class="ghost-btn" type="button">Reset demo data</button>
-        <p id="demo-reset-result" class="result" role="status" aria-live="polite"></p>
-      </aside>
-      <header class="topbar">
+      <details id="demo-banner" class="demo-banner" hidden>
+        <summary id="demo-title">Demo · data stays in this browser</summary>
+        <div class="demo-body">
+          <p>Explore every feature with sample data. Admin sign-in at <code>/admin.html</code>: <code>admin</code> / <code>demo-password</code>. This device is already registered as an employee.</p>
+          <p>All business data and proof files stay in this browser's localStorage. Nothing is sent to a server. Data is not shared across browsers and is lost if site storage is cleared. Do not enter real personal or confidential data.</p>
+          <p>Office IP and GPS are simulated; no location or notification permissions are requested. Time starts from your device clock and advances between punches so clock-in/out can be tried immediately.</p>
+          <button id="demo-reset-btn" class="ghost-btn" type="button">Reset demo data</button>
+          <p id="demo-reset-result" class="result" role="status" aria-live="polite"></p>
+        </div>
+      </details>
+
+      <header id="admin-topbar" class="topbar" hidden>
         <div>
           <h1 class="brand-wordmark" aria-label="TapIn">tap<span>in</span></h1>
-          <p class="topbar-subtitle">Attendance and administration</p>
+          <p class="topbar-subtitle">Administration</p>
         </div>
         <div class="topbar-actions">
           <button id="install-btn" class="ghost-btn install-btn" type="button" hidden>Add to Home Screen</button>
@@ -41,50 +44,100 @@
           <button id="portal-logout-btn" class="ghost-btn" type="button" hidden>Log out</button>
         </div>
       </header>
-      <div class="device-id-bar" aria-label="This device ID">
-        <div class="device-id-details"><span class="label">Device ID</span><code id="device-id-value"></code></div>
-        <button id="copy-device-id-btn" class="ghost-btn" type="button">Copy</button>
-      </div>
-      <p id="device-id-copy-status" class="copy-status" role="status" aria-live="polite"></p>
       <p id="install-hint" class="install-hint" hidden></p>
 
-      <p id="portal-loading" class="status" role="status" aria-live="polite">Loading your session...</p>
-      <section id="quick-punch" class="portal-card">
-        <p class="label">Quick attendance</p>
-        <h2 class="portal-title">Clock in or out</h2>
-        <p id="quick-punch-hint" class="portal-copy">Sign in with your registered device and password before clocking in or out.</p>
-        <div class="portal-actions"><button id="quick-in-btn" class="primary-btn" type="button">Clock in</button><button id="quick-out-btn" class="ghost-btn" type="button">Clock out</button></div>
-        <p id="quick-status" class="status" role="status" aria-live="polite">Ready</p>
-        <p id="quick-result" class="result" role="status" aria-live="polite"></p>
-      </section>
-      <section id="portal-login" class="portal-card" hidden>
-        <p class="label">Sign in</p>
-        <h2 class="portal-title">Choose your role</h2>
-        <div class="role-switch" aria-label="Role selection">
-          <button id="employee-role-tab" class="role-tab" type="button" aria-pressed="true">Employee</button>
-          <button id="admin-role-tab" class="role-tab" type="button" aria-pressed="false">Admin</button>
-        </div>
+      <div id="stage" class="stage" data-state="loading">
+        <div class="stage-inner">
+          <header class="stage-bar">
+            <h1 class="brand-wordmark" aria-label="TapIn">tap<span>in</span></h1>
+            <div class="menu-wrap">
+              <button id="menu-btn" class="menu-btn" type="button" aria-label="Open menu" aria-haspopup="true" aria-expanded="false" aria-controls="menu-panel"><span aria-hidden="true">&middot;&middot;&middot;</span></button>
+              <div id="menu-panel" class="menu-panel" hidden>
+                <div class="menu-section">
+                  <span class="label">Device ID</span>
+                  <code data-device-id></code>
+                  <button class="ghost-btn" type="button" data-copy-device-id>Copy</button>
+                  <p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
+                </div>
+                <button id="menu-install-btn" class="menu-item" type="button" hidden>Add to Home Screen</button>
+                <p id="menu-install-hint" class="install-hint" hidden></p>
+                <button id="menu-logout-btn" class="menu-item" type="button" hidden>Log out</button>
+              </div>
+            </div>
+          </header>
 
-        <section id="employee-login-panel" class="portal-panel">
-          <p class="portal-copy">Sign in with your registered device and password. If this is your first sign-in, you will be asked to set a password. If the device is not registered, send its ID to your admin.</p>
-          <div class="portal-actions">
-            <button id="employee-login-btn" type="button" class="primary-btn">Sign in with this device</button>
+          <div class="stage-body">
+            <section class="stage-view" data-for="loading" aria-live="polite">
+              <div class="state-copy">
+                <h2 class="state-headline">One moment</h2>
+              </div>
+            </section>
+
+            <section class="stage-view" data-for="error">
+              <div class="state-copy">
+                <h2 class="state-headline">Can't connect</h2>
+                <p id="error-detail" class="state-detail"></p>
+              </div>
+              <div class="stage-actions">
+                <button id="retry-btn" class="punch-btn" type="button">Try again</button>
+              </div>
+            </section>
+
+            <section class="stage-view" data-for="unregistered">
+              <div class="state-copy">
+                <h2 class="state-headline">New device</h2>
+                <p class="state-detail">This device isn't registered yet. Send its Device ID to your admin to create your account.</p>
+              </div>
+              <div class="stage-actions">
+                <code class="device-hero" data-device-id></code>
+                <button class="punch-btn" type="button" data-copy-device-id>Copy Device ID</button>
+                <p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
+              </div>
+            </section>
+
+            <form id="employee-auth-form" class="stage-view" data-for="signin setup" autocomplete="on">
+              <div class="state-copy">
+                <p id="auth-name" class="state-name"></p>
+                <h2 id="employee-auth-title" class="state-headline">Sign in</h2>
+                <p id="employee-auth-hint" class="state-detail"></p>
+              </div>
+              <div class="stage-actions">
+                <label class="field"><span>Password</span>
+                  <input id="employee-password" type="password" autocomplete="current-password" required minlength="8" maxlength="128" aria-describedby="employee-auth-hint" />
+                </label>
+                <label id="employee-confirm-label" class="field" hidden><span>Confirm password</span>
+                  <input id="employee-confirm-password" type="password" autocomplete="new-password" maxlength="128" />
+                </label>
+                <p id="auth-message" class="stage-error" role="alert" hidden></p>
+                <button id="employee-auth-submit" class="punch-btn" type="submit">Sign in</button>
+              </div>
+            </form>
+
+            <section class="stage-view" data-for="out working">
+              <div class="state-copy">
+                <p id="state-name" class="state-name"></p>
+                <h2 id="state-headline" class="state-headline">Off the clock</h2>
+                <p id="state-detail" class="state-detail"></p>
+              </div>
+              <div class="stage-actions">
+                <p id="punch-note" class="stage-note" role="status" aria-live="polite" hidden></p>
+                <p id="punch-error" class="stage-error" role="alert" hidden></p>
+                <button id="punch-btn" class="punch-btn" type="button">Clock in</button>
+                <nav class="stage-links" aria-label="More">
+                  <a id="mode-leave-link" href="./index.html?mode=leave" data-employee-mode="leave">Leave</a>
+                  <a id="mode-calendar-link" href="./index.html?mode=calendar" data-employee-mode="calendar">Calendar</a>
+                  <a id="mode-correction-link" href="./index.html?mode=correction" data-employee-mode="correction">Correction</a>
+                </nav>
+              </div>
+            </section>
           </div>
-          <form id="employee-auth-form" class="admin-form" hidden>
-            <h3 id="employee-auth-title">Sign in</h3>
-            <p id="employee-auth-hint" class="portal-copy"></p>
-            <label>Password
-              <input id="employee-password" type="password" autocomplete="current-password" required minlength="8" maxlength="128" aria-describedby="employee-auth-hint" />
-            </label>
-            <label id="employee-confirm-label" hidden>Confirm password
-              <input id="employee-confirm-password" type="password" autocomplete="new-password" maxlength="128" />
-            </label>
-            <button id="employee-auth-submit" class="primary-btn" type="submit">Sign in</button>
-            <button id="employee-auth-cancel" class="ghost-btn" type="button">Cancel</button>
-          </form>
-        </section>
+        </div>
+      </div>
 
-        <section id="admin-login-panel" class="portal-panel" hidden>
+      <section id="portal-login" class="portal-card" hidden>
+        <p class="label">Admin</p>
+        <h2 class="portal-title">Sign in</h2>
+        <section id="admin-login-panel" class="portal-panel">
           <p class="portal-copy">Admins sign in with a username and password to manage attendance and employees.</p>
           <form id="login-form" class="admin-form">
             <label>
@@ -100,31 +153,18 @@
         </section>
 
         <div class="portal-feedback">
-          <p id="portal-status" class="status">Choose a role to sign in</p>
+          <p id="portal-status" class="status">Sign in as an admin</p>
           <p id="portal-result" class="result"></p>
         </div>
       </section>
 
-      <section id="employee-shell" hidden>
-        <nav class="mode-switch" aria-label="Employee navigation">
-          <a id="mode-punch-link" class="mode-link" href="./index.html?mode=punch">Clock in</a>
-          <a id="mode-leave-link" class="mode-link" href="./index.html?mode=leave">Leave</a>
-          <a id="mode-calendar-link" class="mode-link" href="./index.html?mode=calendar">Calendar</a>
-          <a id="mode-correction-link" class="mode-link" href="./index.html?mode=correction">Missed punch</a>
-        </nav>
-
-        <section class="identity-card">
-          <p class="label">Current identity</p>
-          <p id="name-text" class="name">Identified automatically</p>
-          <p id="device-text" class="meta"></p>
-        </section>
-
-        <section class="action-area">
-          <button id="punch-btn" class="punch-btn" type="button">Clock in</button><button id="punch-out-btn" class="ghost-btn" type="button">Clock out</button>
-        </section>
+      <section id="employee-shell" class="subpage" hidden>
+        <header class="subpage-bar">
+          <a id="subpage-back" class="back-link" href="./index.html?mode=punch" data-employee-mode="punch" aria-label="Back to home">&larr;</a>
+          <h2 id="subpage-title">Leave</h2>
+        </header>
 
         <section id="leave-area" class="leave-area" hidden>
-          <p class="label">Leave request</p>
           <select id="leave-type" class="leave-select">
             <option value="">Select leave type</option>
             <option value="sick">Sick leave</option>
@@ -150,7 +190,6 @@
         </section>
 
         <section id="correction-area" class="leave-area" hidden>
-          <h2>Request a missed punch</h2>
           <form id="correction-form" class="admin-form">
             <label>Date and time <input id="correction-time" type="datetime-local" required /></label>
             <label>Direction <select id="correction-direction"><option value="in">Clock in</option><option value="out">Clock out</option></select></label>
@@ -171,7 +210,7 @@
         </section>
 
         <section class="status-area">
-          <p id="status-text" class="status">Ready for employee action</p>
+          <p id="status-text" class="status">Ready</p>
           <p id="result-text" class="result"></p>
         </section>
       </section>

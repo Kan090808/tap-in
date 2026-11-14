@@ -3,19 +3,20 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
+
 function app() {
   const elements = new Map();
   function element() {
-    const item={value:'', textContent:'', innerHTML:'', disabled:false, hidden:false, dataset:{},children:[],classList:{toggle(){},add(){},remove(){}},listeners:{},
+    const item={value:'', textContent:'', innerHTML:'', disabled:false, hidden:false, dataset:{},children:[],classList:{toggle(){},add(){},remove(){},contains(){return false}},listeners:{},
       replaceChildren(...items){this.children=items;},append(...items){this.children.push(...items);},appendChild(child){this.children.push(child);return child;},
       insertRow(){return this.appendChild(element());},insertCell(){return this.appendChild(element());},createTBody(){return this.appendChild(element());},
-      addEventListener(name,fn){this.listeners[name]=fn;},setAttribute(name,value){this[name]=value;},focus(){},reset(){}};
+      addEventListener(name,fn){this.listeners[name]=fn;},setAttribute(name,value){this[name]=value;},removeAttribute(name){delete this[name];},focus(){},reset(){}};
     return item;
   }
   const storage = new Map();
   const context = vm.createContext({console, URL, Date, Number, JSON, Math, setTimeout,clearTimeout, AbortController,
-    window:{location:new URL('https://tapin.test/'),history:{replaceState(){}},TAPIN_CONFIG:{GAS_WEB_APP_URL:'https://gas.test/'},crypto:{randomUUID:()=> 'uuid'},},
-    document:{body:{dataset:{}},createElement:element,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);}},
+    window:{location:new URL('https://tapin.test/'),history:{replaceState(){}},TAPIN_CONFIG:{GAS_WEB_APP_URL:'https://gas.test/'},crypto:{randomUUID:()=> 'uuid'},requestAnimationFrame(){return 0;},setInterval(){return 1;},clearInterval(){},scrollTo(){}},
+    document:{body:{dataset:{}},createElement:element,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},querySelector(){return null;},querySelectorAll(){return [];}},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}, sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},navigator:{userAgent:'test'}});
   vm.runInContext(fs.readFileSync('web/app.js','utf8').replace(/^bootstrap\(\);$/m,''),context);
   vm.runInContext('state.backendApiVersion=2',context);
@@ -23,26 +24,40 @@ function app() {
   return {context,elements,run:code=>vm.runInContext(code,context)};
 }
 
-test('notification failure preserves confirmed punch success', async()=>{
+const READY = 'getPublicIP=async()=>"1.2.3.4";getCurrentPosition=async()=>({coords:{latitude:1,longitude:1,accuracy:1}});fetchNetworkTimestamp=async()=>1;';
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+
+test('a notification failure cannot turn a confirmed punch into an error', async()=>{
   const a=app();
-  a.run('postToBackend=async()=>({ok:true,employeeName:"Alice",locationStatus:"Office"});maybeNotifyArrival=async()=>{throw new Error("denied")};');
-  await a.run('submitPunch({punchType:"in"},true)');
-  assert.equal(a.elements.get('quick-status').textContent,'Punch complete');
-  assert.match(a.elements.get('quick-result').textContent,/successful/);
+  a.run(READY+'postToBackend=async()=>({ok:true,locationStatus:"Office",serverTime:"2026-10-05T01:00:00.000Z",shift:{isOpen:true,startedAt:"2026-10-05T01:00:00.000Z",missingClockOut:false}});maybeNotifyArrival=async()=>{throw new Error("denied")};');
+  await a.run('handlePunch()');
+  assert.equal(a.elements.get('stage').dataset.state,'working');
+  assert.equal(a.elements.get('punch-btn').textContent,'Clock out');
+  assert.equal(a.elements.get('punch-error').hidden,true);
+  assert.match(a.elements.get('punch-note').textContent,/Clocked in/);
 });
 
-test('device sign-in opens setup without granting employee access',async()=>{
+test('an unregistered-password device opens setup without granting employee access',async()=>{
   const a=app();a.run('clearEmployeeSession();state.sessionRole="";postToBackend=async()=>({isRegistered:true,requiresPasswordSetup:true,employeeName:"Alex",deviceUUID:"uuid"})');
-  await a.run('handleEmployeeLogin()');
+  await a.run('showEmployeeEntry()');
   assert.equal(a.run('state.sessionRole'),'');
-  assert.equal(a.elements.get('employee-auth-form').hidden,false);
+  assert.equal(a.elements.get('stage').dataset.state,'setup');
   assert.equal(a.elements.get('employee-confirm-label').hidden,false);
   assert.equal(a.run('state.employeeAuthMode'),'setup');
+  assert.equal(a.elements.get('auth-name').textContent,'Alex');
+});
+
+test('a device the admin has not registered shows its Device ID screen',async()=>{
+  const a=app();a.run('clearEmployeeSession();state.sessionRole="";postToBackend=async()=>({isRegistered:false})');
+  await a.run('showEmployeeEntry()');
+  assert.equal(a.elements.get('stage').dataset.state,'unregistered');
+  assert.equal(a.run('state.sessionRole'),'');
 });
 
 test('setting password requires a separate password login and clears password fields',async()=>{
   const a=app();a.run('clearEmployeeSession();state.sessionRole="";var calls=[];postToBackend=async p=>{calls.push(p);return {isRegistered:true,requiresPasswordSetup:true}}');
-  await a.run('handleEmployeeLogin()');
+  await a.run('showEmployeeEntry()');
   a.elements.get('employee-password').value='new-password';
   a.elements.get('employee-confirm-password').value='new-password';
   await a.run('handleEmployeeAuthSubmit({preventDefault(){}})');
@@ -50,6 +65,7 @@ test('setting password requires a separate password login and clears password fi
   assert.equal(a.run('state.sessionRole'),'');
   assert.equal(a.run('getEmployeeSession()'),null);
   assert.equal(a.run('state.employeeAuthMode'),'login');
+  assert.equal(a.elements.get('stage').dataset.state,'signin');
   assert.equal(a.elements.get('employee-password').value,'');
   assert.equal(a.elements.get('employee-confirm-password').value,'');
   a.run('postToBackend=async p=>{calls.push(p);return {isRegistered:true,isAuthenticated:true,token:"signed-token",deviceUUID:"uuid",employeeName:"Alex"}}');
@@ -59,28 +75,33 @@ test('setting password requires a separate password login and clears password fi
   assert.equal(a.run('state.sessionRole'),'employee');
   assert.equal(a.run('getEmployeeSession().token'),'signed-token');
   assert.equal(a.elements.get('employee-password').value,'');
+  assert.equal(a.elements.get('stage').dataset.state,'out');
 });
 
 test('wrong password keeps employee locked out and legacy device session cannot restore access',async()=>{
   const a=app();a.run('clearEmployeeSession();state.sessionRole="";postToBackend=async()=>({isRegistered:true,requiresPasswordSetup:false})');
-  await a.run('handleEmployeeLogin()');
+  await a.run('showEmployeeEntry()');
+  assert.equal(a.elements.get('stage').dataset.state,'signin');
   a.run('postToBackend=async()=>{throw new Error("Invalid employee password")}');
   a.elements.get('employee-password').value='wrong-password';
   await a.run('handleEmployeeAuthSubmit({preventDefault(){}})');
   assert.equal(a.run('state.sessionRole'),'');
-  assert.match(a.elements.get('portal-result').textContent,/Invalid employee password/);
+  assert.match(a.elements.get('auth-message').textContent,/Invalid employee password/);
   assert.equal(a.elements.get('employee-password').value,'');
   a.run('sessionStorage.setItem(CONFIG.STORAGE_KEYS.employeeSession,JSON.stringify({deviceUUID:"uuid"}));setStoredPortalRole("employee")');
   await a.run('restoreSessionFromStorage()');
   assert.equal(a.run('state.sessionRole'),'');
 });
 
-test('quick punch without login requests sign-in before location or submission',async()=>{
-  const a=app();a.run('clearEmployeeSession();state.sessionRole="";var calls=0;getPublicIP=async()=>{calls++};postToBackend=async()=>{calls++}');
-  await a.run('handlePunch("in",true)');
-  assert.equal(a.run('calls'),0);
-  assert.match(a.elements.get('portal-status').textContent,/sign in/i);
+test('punching without a session asks for sign-in before any location lookup or submission',async()=>{
+  const a=app();a.run('clearEmployeeSession();state.sessionRole="";var lookups=0;var punches=0;getPublicIP=async()=>{lookups++};postToBackend=async p=>{if(p.action==="punch")punches++;return {isRegistered:true,requiresPasswordSetup:false}}');
+  await a.run('handlePunch()');
+  await tick();await tick();
+  assert.equal(a.run('lookups'),0);
+  assert.equal(a.run('punches'),0);
+  assert.match(a.elements.get('auth-message').textContent,/sign in/i);
 });
+
 
 test('employee API requests carry session token and unrelated requests do not',async()=>{
   const a=app();const calls=[];
@@ -113,32 +134,66 @@ test('valid session restores without asking for a password, expired session cann
 
 test('mismatched setup passwords cannot be submitted',async()=>{
   const a=app();a.run('clearEmployeeSession();state.sessionRole="";var calls=0;postToBackend=async()=>{calls++;return {isRegistered:true,requiresPasswordSetup:true}}');
-  await a.run('handleEmployeeLogin()');
+  await a.run('showEmployeeEntry()');
   a.elements.get('employee-password').value='new-password';
   a.elements.get('employee-confirm-password').value='different-password';
   await a.run('handleEmployeeAuthSubmit({preventDefault(){}})');
   assert.equal(a.run('calls'),1);
-  assert.match(a.elements.get('portal-result').textContent,/do not match/);
+  assert.match(a.elements.get('auth-message').textContent,/do not match/);
 });
 
-test('one punch disables all controls and ignores concurrent clicks',async()=>{
+test('one punch disables the button and ignores concurrent taps',async()=>{
   const a=app();
   a.run('var finishLocation;var calls=0;getPublicIP=()=>{calls++;return new Promise(resolve=>{finishLocation=resolve})};getCurrentPosition=async()=>({coords:{latitude:1,longitude:1,accuracy:1}});fetchNetworkTimestamp=async()=>1;postToBackend=async()=>({ok:true});');
-  const pending=a.run('handlePunch("in",true)');
-  for(const id of ['quick-in-btn','quick-out-btn','punch-btn','punch-out-btn']) assert.equal(a.elements.get(id).disabled,true,id);
-  await a.run('handlePunch("out",false)');
+  const pending=a.run('handlePunch()');
+  assert.equal(a.elements.get('punch-btn').disabled,true);
+  assert.equal(a.elements.get('punch-btn')['aria-busy'],'true');
+  await a.run('handlePunch()');
   assert.equal(a.run('calls'),1);
   a.run('finishLocation("1.2.3.4")');await pending;
-  for(const id of ['quick-in-btn','quick-out-btn','punch-btn','punch-out-btn']) assert.equal(a.elements.get(id).disabled,false,id);
+  assert.equal(a.elements.get('punch-btn').disabled,false);
+  assert.equal('aria-busy' in a.elements.get('punch-btn'),false);
 });
 
-test('lost punch response is unconfirmed and explicit rejection remains failed',async()=>{
+test('lost punch response is checked with the server and an explicit rejection remains failed',async()=>{
   for(const rejected of [false,true]) {
-    const a=app();a.run('getPublicIP=async()=>"1";getCurrentPosition=async()=>({coords:{latitude:1,longitude:1,accuracy:1}});fetchNetworkTimestamp=async()=>1;');
-    a.context.fetch=async()=>{if(!rejected)throw new Error('network');return {ok:true,text:async()=>JSON.stringify({ok:false,message:'Already clocked in'})};};
-    await a.run('handlePunch("in",true)');
-    assert.equal(a.elements.get('quick-status').textContent,rejected?'Punch failed':'Punch result unconfirmed');
+    const a=app();a.run(READY);
+    a.context.fetch=async(url,options)=>{
+      const action=options&&options.body?JSON.parse(options.body).action:'';
+      if(action==='punch'){if(!rejected)throw new Error('network');return {ok:true,text:async()=>JSON.stringify({ok:false,message:'Not allowed'})};}
+      throw new Error('network');
+    };
+    await a.run('handlePunch()');
+    const error=a.elements.get('punch-error');
+    assert.equal(error.hidden,false);
+    if(rejected) assert.equal(error.textContent,'Not allowed');
+    else assert.match(error.textContent,/could not confirm/i);
   }
+});
+
+test('a lost punch response that the server did record is shown as recorded',async()=>{
+  const a=app();a.run(READY);
+  a.context.fetch=async(url,options)=>{
+    const action=JSON.parse(options.body).action;
+    if(action==='punch') throw new Error('network');
+    return {ok:true,text:async()=>JSON.stringify({ok:true,isRegistered:true,isAuthenticated:true,employeeName:'Alex',deviceUUID:'uuid',serverTime:'2026-10-05T01:05:00.000Z',shift:{isOpen:true,startedAt:'2026-10-05T01:00:00.000Z',missingClockOut:false}})};
+  };
+  await a.run('handlePunch()');
+  assert.equal(a.elements.get('stage').dataset.state,'working');
+  assert.match(a.elements.get('punch-note').textContent,/clock-in was recorded/i);
+  assert.equal(a.elements.get('punch-error').hidden,true);
+});
+
+test('a punch the server rejects as out of step resyncs the screen to the server state',async()=>{
+  const a=app();a.run(READY);
+  a.context.fetch=async(url,options)=>{
+    const action=JSON.parse(options.body).action;
+    if(action==='punch') return {ok:true,text:async()=>JSON.stringify({ok:false,message:'You are already clocked in'})};
+    return {ok:true,text:async()=>JSON.stringify({ok:true,isRegistered:true,isAuthenticated:true,employeeName:'Alex',deviceUUID:'uuid',serverTime:'2026-10-05T01:05:00.000Z',shift:{isOpen:true,startedAt:'2026-10-05T01:00:00.000Z',missingClockOut:false}})};
+  };
+  await a.run('handlePunch()');
+  assert.equal(a.elements.get('punch-error').textContent,'You are already clocked in');
+  assert.equal(a.elements.get('stage').dataset.state,'working');
 });
 
 test('public IP timeout uses dual-stack fallback before submitting one punch',async()=>{
@@ -152,33 +207,73 @@ test('public IP timeout uses dual-stack fallback before submitting one punch',as
     if(options&&options.method==='POST') {punches.push(JSON.parse(options.body));return {ok:true,text:async()=>JSON.stringify({ok:true})};}
     return {ok:true,text:async()=>JSON.stringify({ok:true,serverTimestampMs:Date.now()})};
   };
-  await a.run('handlePunch("in",true)');
-  assert.equal(a.elements.get('quick-status').textContent,'Punch complete');
+  await a.run('handlePunch()');
+  assert.match(a.elements.get('punch-note').textContent,/Clocked in/);
   assert.deepEqual(lookups.slice(0,2),['https://api.ipify.org?format=json','https://api64.ipify.org?format=json']);
   assert.equal(punches.length,1);
   assert.equal(punches[0].ipAddress,'2001:db8::1');
   assert.equal(delays.reduce((sum,value)=>sum+value,0),15000);
 });
 
-test('all public IP timeouts send no punch and restore controls with actionable feedback',async()=>{
-  for(const quick of [true,false]) {
-    const a=app();let lookups=0;
-    a.context.setTimeout=callback=>setTimeout(callback,0);
-    a.context.navigator.geolocation={getCurrentPosition(resolve){resolve({coords:{latitude:1,longitude:1,accuracy:1}});}};
-    a.context.fetch=async(url,options)=>{
-      assert.match(url,/^https:\/\/api(?:64)?\.ipify\.org/);
-      lookups++;
-      return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Object.assign(new Error('fetch is aborted'),{name:'AbortError'}))));
-    };
-    await a.run('handlePunch("in",'+quick+')');
-    assert.equal(lookups,2);
-    const result=a.elements.get(quick?'quick-result':'result-text').textContent;
-    assert.match(result,/Could not get your public IP address/);
-    assert.match(result,/No punch was submitted/);
-    assert.doesNotMatch(result,/fetch is aborted/);
-    for(const id of ['quick-in-btn','quick-out-btn','punch-btn','punch-out-btn']) assert.equal(a.elements.get(id).disabled,false,id);
-  }
+test('all public IP timeouts send no punch and restore the button with actionable feedback',async()=>{
+  const a=app();let lookups=0;
+  a.context.setTimeout=callback=>setTimeout(callback,0);
+  a.context.navigator.geolocation={getCurrentPosition(resolve){resolve({coords:{latitude:1,longitude:1,accuracy:1}});}};
+  a.context.fetch=async(url,options)=>{
+    assert.match(url,/^https:\/\/api(?:64)?\.ipify\.org/);
+    lookups++;
+    return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Object.assign(new Error('fetch is aborted'),{name:'AbortError'}))));
+  };
+  await a.run('handlePunch()');
+  assert.equal(lookups,2);
+  const result=a.elements.get('punch-error').textContent;
+  assert.match(result,/Could not get your public IP address/);
+  assert.match(result,/No punch was submitted/);
+  assert.doesNotMatch(result,/fetch is aborted/);
+  assert.equal(a.elements.get('punch-btn').disabled,false);
 });
+
+test('the stage follows the Shift state the server reports',()=>{
+  const a=app();
+  a.run('enterEmployeePortal({employeeName:"Alex",deviceUUID:"uuid",token:"t",serverTime:"2026-10-05T03:00:00.000Z",shift:{isOpen:true,startedAt:"2026-10-05T01:00:00.000Z",missingClockOut:false}})');
+  assert.equal(a.elements.get('stage').dataset.state,'working');
+  assert.equal(a.elements.get('state-headline').textContent,'Working');
+  assert.equal(a.elements.get('punch-btn').textContent,'Clock out');
+  assert.match(a.elements.get('state-detail').textContent,/2h 00m/);
+  a.run('applyShift({isOpen:false,startedAt:"",missingClockOut:false},"2026-10-05T10:00:00.000Z");renderPunchStage()');
+  assert.equal(a.elements.get('stage').dataset.state,'out');
+  assert.equal(a.elements.get('state-headline').textContent,'Off the clock');
+  assert.equal(a.elements.get('punch-btn').textContent,'Clock in');
+});
+
+test('a Missing clock-out is explained with a path to a Correction',()=>{
+  const a=app();
+  a.run('enterEmployeePortal({employeeName:"Alex",deviceUUID:"uuid",token:"t",serverTime:"2026-10-06T10:00:00.000Z",shift:{isOpen:false,startedAt:"2026-10-05T01:00:00.000Z",missingClockOut:true}})');
+  assert.equal(a.elements.get('stage').dataset.state,'out');
+  const detail=a.elements.get('state-detail');
+  assert.ok(detail.children.some(child=>typeof child==='string'&&/No clock-out was recorded/.test(child)));
+  assert.ok(detail.children.some(child=>child.dataset&&child.dataset.employeeMode==='correction'));
+});
+
+test('an Open shift older than 16 hours is shown as a Missing clock-out without waiting for a reload',()=>{
+  const a=app();
+  a.run('enterEmployeePortal({employeeName:"Alex",deviceUUID:"uuid",token:"t",serverTime:"2026-10-05T01:30:00.000Z",shift:{isOpen:true,startedAt:"2026-10-05T01:00:00.000Z",missingClockOut:false}})');
+  assert.equal(a.elements.get('stage').dataset.state,'working');
+  a.run('state.serverOffsetMs=17*60*60*1000;renderStateDetail()');
+  assert.equal(a.elements.get('stage').dataset.state,'out');
+});
+
+test('sub-pages replace the stage and the back link returns to it',()=>{
+  const a=app();
+  a.run('enterEmployeePortal({employeeName:"Alex",deviceUUID:"uuid",token:"t",shift:null});loadEmployeeCorrections=async()=>{};navigateEmployee("correction")');
+  assert.equal(a.elements.get('stage').hidden,true);
+  assert.equal(a.elements.get('employee-shell').hidden,false);
+  assert.equal(a.elements.get('subpage-title').textContent,'Correction');
+  a.run('navigateEmployee("punch")');
+  assert.equal(a.elements.get('stage').hidden,false);
+  assert.equal(a.elements.get('employee-shell').hidden,true);
+});
+
 
 test('leave pages append then refresh resets and unknown duration cannot approve',async()=>{
   const a=app(); a.elements.get('leave-status-select').value='pending';

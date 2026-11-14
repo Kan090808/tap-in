@@ -496,6 +496,7 @@
         isRegistered: true,
         employeeName,
         punchType,
+        shift: { isOpen: punchType === "in", startedAt: punchType === "in" ? serverTime.toISOString() : "", missingClockOut: false },
         punchMessage: employeeName + (punchType === "out" ? " punched out successfully" : " punched in successfully")
       });
     }
@@ -505,11 +506,10 @@
       const time = Utilities.formatDate(now, "Asia/Taipei", "HH:mm");
       const stream = effectivePunches_(runtimeConfig, employee.employeeId, date);
       requireCompleteOwnership_(runtimeConfig, employee.employeeId, date, date);
+      const shift = employeeShiftState_(runtimeConfig, employee.employeeId, now);
+      if (punchType === "out" && !shift.isOpen) throw new Error("Clock in before clocking out");
+      if (punchType === "in" && shift.isOpen) throw new Error("You are already clocked in");
       requireValidPunches_(stream.concat([{ time, punchType }]));
-      const earlier = stream.filter(function(punch) {
-        return punch.time <= time;
-      });
-      if (punchType === "out" && (!earlier.length || earlier[earlier.length - 1].punchType !== "in")) throw new Error("Clock in before clocking out");
     }
     function handleAdminLogin_(request, runtimeConfig) {
       const username = normalizeText_(request.username);
@@ -1196,7 +1196,8 @@
         } catch (_error) {
         }
       }
-      return jsonResponse_(true, "Employee session resolved", { isRegistered: true, employeeName: employee.name, deviceUUID, requiresPasswordSetup: !employeeCredential_(employee.employeeId), isAuthenticated: authenticated });
+      const now = new Date2();
+      return jsonResponse_(true, "Employee session resolved", { isRegistered: true, employeeName: employee.name, deviceUUID, requiresPasswordSetup: !employeeCredential_(employee.employeeId), isAuthenticated: authenticated, serverTime: now.toISOString(), shift: authenticated ? employeeShiftState_(runtimeConfig, employee.employeeId, now) : null });
     }
     function parseRequest_(e) {
       if (!e || !e.postData || !e.postData.contents) {
@@ -2172,7 +2173,8 @@
         }
         PropertiesService.getScriptProperties().deleteProperty(EMPLOYEE_LOGIN_GUARD_PREFIX + employee.employeeId);
         const session = createEmployeeSession_(employee, request.deviceUUID);
-        return jsonResponse_(true, "Signed in", { token: session.token, expiresAt: session.expiresAt, employeeName: employee.name, deviceUUID: employee.deviceUUID, isRegistered: true, isAuthenticated: true, requiresPasswordSetup: false });
+        const now = new Date2();
+        return jsonResponse_(true, "Signed in", { token: session.token, expiresAt: session.expiresAt, employeeName: employee.name, deviceUUID: employee.deviceUUID, isRegistered: true, isAuthenticated: true, requiresPasswordSetup: false, serverTime: now.toISOString(), shift: employeeShiftState_(runtimeConfig, employee.employeeId, now) });
       });
     }
     function employeeLoginGuard_(employeeId) {
@@ -2843,6 +2845,19 @@
       }
       if (explicit[0].punchType === "out" || explicit[explicit.length - 1].punchType === "in") warnings.push("Incomplete punch pair requires review");
       return warnings;
+    }
+    const OPEN_SHIFT_MAX_MS = 16 * 60 * 60 * 1e3;
+    function employeeShiftState_(runtimeConfig, employeeId, now) {
+      const closed = { isOpen: false, startedAt: "", missingClockOut: false };
+      const typed = effectivePunches_(runtimeConfig, employeeId).filter(function(punch) {
+        return punch.punchType === "in" || punch.punchType === "out";
+      });
+      const last = typed[typed.length - 1];
+      if (!last || last.punchType !== "in") return closed;
+      const startedMs = Date2.parse(last.date + "T" + last.time + ":00+08:00");
+      if (!isFinite(startedMs)) return closed;
+      const expired = now.getTime() - startedMs > OPEN_SHIFT_MAX_MS;
+      return { isOpen: !expired, startedAt: new Date2(startedMs).toISOString(), missingClockOut: expired };
     }
     function requireValidPunches_(punches) {
       const conflict = punchWarnings_(punches).filter(function(warning) {

@@ -36,7 +36,8 @@ function handleEmployeeLogin_(request, runtimeConfig) {
     }
     PropertiesService.getScriptProperties().deleteProperty(EMPLOYEE_LOGIN_GUARD_PREFIX + employee.employeeId);
     const session = createEmployeeSession_(employee, request.deviceUUID);
-    return jsonResponse_(true, "Signed in", { token: session.token, expiresAt: session.expiresAt, employeeName: employee.name, deviceUUID: employee.deviceUUID, isRegistered: true, isAuthenticated: true, requiresPasswordSetup: false });
+    const now = new Date();
+    return jsonResponse_(true, "Signed in", { token: session.token, expiresAt: session.expiresAt, employeeName: employee.name, deviceUUID: employee.deviceUUID, isRegistered: true, isAuthenticated: true, requiresPasswordSetup: false, serverTime: now.toISOString(), shift: employeeShiftState_(runtimeConfig, employee.employeeId, now) });
   });
 }
 
