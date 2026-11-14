@@ -502,7 +502,7 @@ tbody tr:hover {
 
 
 /* ---------- Today ---------- */
-#admin-shell .admin-today { display: grid; gap: 22px; }
+#admin-shell .admin-today { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 #admin-shell .admin-today[hidden] { display: none; }
 #admin-shell .today-date { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #admin-shell .today-date button { min-width: 44px; padding: 8px 12px; }
@@ -536,3 +536,46 @@ tbody tr:hover {
 #admin-shell .more-list a { display: grid; gap: 4px; padding: 20px 4px; color: inherit; text-decoration: none; }
 #admin-shell .more-title { font-size: 22px; font-weight: 800; letter-spacing: -.03em; color: #223e33; }
 #admin-shell .more-note { font-size: 14px; color: #77867b; }
+
+/* ---------- Requests ---------- */
+#admin-shell .admin-requests { grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+#admin-shell .admin-requests[hidden] { display: none; }
+#admin-shell .requests-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#admin-shell .filter-chips { display: flex; gap: 6px; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+#admin-shell .filter-chips::-webkit-scrollbar { display: none; }
+#admin-shell .chip { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 16px; border: 1px solid #d9e3dc; border-radius: 999px; background: #fff; color: #345547; font-size: 14px; font-weight: 650; cursor: pointer; }
+#admin-shell .chip.active { border-color: #245a49; background: #245a49; color: #fff; }
+#admin-shell .chip-count { min-width: 20px; padding: 1px 7px; border-radius: 999px; background: #fff; color: #245a49; font-size: 12px; font-weight: 800; }
+#admin-shell .chip:not(.active) .chip-count { background: #fff1d3; color: #88601b; }
+#admin-shell .requests-list { display: grid; gap: 12px; }
+#admin-shell .request-card { display: grid; gap: 8px; padding: 18px; border: 1px solid #e3e9e4; border-left: 5px solid #d8a43c; border-radius: 16px; background: #fff; transition: opacity .35s ease, transform .35s ease, background-color .6s ease; }
+#admin-shell .request-card.status-approved { border-left-color: #2a7145; }
+#admin-shell .request-card.status-rejected, #admin-shell .request-card.status-missing { border-left-color: #c0392b; }
+#admin-shell .request-card.status-cancelled, #admin-shell .request-card.status-revoked { border-left-color: #9aa79d; }
+#admin-shell .request-card.just-decided { background: #f3f9f4; }
+#admin-shell .request-card.is-leaving { opacity: 0; transform: translateY(-6px); }
+#admin-shell .request-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#admin-shell .request-kind { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #88601b; }
+#admin-shell .request-card.status-missing .request-kind { color: #a04d3b; }
+#admin-shell h3.request-name { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -.02em; color: #223e33; }
+#admin-shell .request-what { margin: 0; font-size: 15px; font-weight: 600; color: #345547; }
+#admin-shell .request-warning { margin: 0; padding: 10px 12px; border-radius: 10px; background: #fff1d3; color: #88601b; font-size: 14px; }
+#admin-shell .request-line { display: grid; gap: 2px; margin: 0; font-size: 14px; line-height: 1.45; }
+#admin-shell .request-line-label { font-size: 12px; color: #77867b; }
+#admin-shell .request-line-text { color: #223e33; overflow-wrap: anywhere; }
+#admin-shell .request-meta { margin: 0; font-size: 12px; color: #8a978c; }
+#admin-shell .request-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+#admin-shell .request-actions[hidden] { display: none; }
+#admin-shell .request-actions button { flex: 1 1 140px; min-height: 48px; }
+#admin-shell .request-note-form { display: grid; gap: 10px; margin-top: 6px; }
+#admin-shell .request-note-form textarea { min-height: 88px; }
+#admin-shell .request-error { margin: 0; padding: 10px 12px; border-radius: 10px; background: #f9e8e4; color: #8f2d1d; font-size: 14px; }
+#admin-shell .request-error[hidden] { display: none; }
+#admin-shell .requests-empty { margin: 0; padding: 48px 16px; color: #7c897e; text-align: center; font-size: 16px; }
+#admin-shell .requests-empty[hidden] { display: none; }
+#admin-shell #requests-load-more { justify-self: center; }
+#admin-shell .status-badge.status-cancelled { background: #edf0ee; color: #5c675f; }
+
+@media (prefers-reduced-motion: reduce) {
+  #admin-shell .request-card { transition: none; }
+}

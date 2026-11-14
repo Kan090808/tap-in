@@ -345,35 +345,19 @@
           </div>
         </section>
 
-        <section id="admin-leaves-panel" class="admin-card" hidden>
-          <div class="log-tools">
-            <h2>Leave</h2>
-            <div class="log-actions">
-              <select id="leave-status-select">
-                <option value="pending">Pending</option>
-                <option value="all">All</option>
-                <option value="approved">Approved</option>
-                <option value="rejected">Rejected</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-              <button id="reload-leave-btn" type="button" class="ghost-btn">Refresh</button>
+        <section id="admin-requests-panel" class="admin-requests" hidden>
+          <div class="requests-toolbar">
+            <div class="filter-chips" role="group" aria-label="Show requests">
+              <button type="button" class="chip active" data-requests-filter="pending" aria-pressed="true">Pending<span id="requests-pending-count" class="chip-count" hidden></span></button>
+              <button type="button" class="chip" data-requests-filter="approved" aria-pressed="false">Approved</button>
+              <button type="button" class="chip" data-requests-filter="rejected" aria-pressed="false">Rejected</button>
+              <button type="button" class="chip" data-requests-filter="all" aria-pressed="false">All</button>
             </div>
+            <button id="add-punch-btn" class="primary-btn" type="button">Add punch</button>
           </div>
-
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Employee</th>
-                  <th>Dates</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="leave-body"></tbody>
-            </table>
-          </div>
-          <button id="leave-load-more" type="button" class="ghost-btn" hidden>Load more</button>
+          <div id="requests-list" class="requests-list"></div>
+          <p id="requests-empty" class="requests-empty" hidden></p>
+          <button id="requests-load-more" class="ghost-btn" type="button" hidden>Load more</button>
         </section>
 
         <section id="admin-calendar-panel" class="admin-card" hidden>
@@ -396,10 +380,6 @@
           <form id="schedule-form" class="admin-form"><input id="schedule-id" type="hidden" /><label>Name <input id="schedule-name" required /></label><label>Effective date <input id="schedule-effective" type="date" required /></label><label>Change reason <input id="schedule-terms-reason" maxlength="500" required /></label><p class="portal-copy form-note">Backdated changes recalculate past reports.</p><div id="schedule-days" class="schedule-days"></div><div class="employee-form-actions"><button class="primary-btn" type="submit">Save schedule</button><button id="schedule-cancel" class="ghost-btn" type="button">Clear</button></div></form>
           </details>
         </section>
-        <section id="admin-corrections-panel" class="admin-card" hidden>
-          <div class="log-tools"><h2>Corrections</h2><div class="log-actions"><select id="correction-status-filter" aria-label="Correction status"><option value="pending">Pending</option><option value="all">All</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="revoked">Revoked</option></select><button id="correction-refresh" type="button" class="ghost-btn">Refresh</button></div></div><div id="correction-review" class="table-wrap"></div>
-          <details id="correction-editor" class="admin-editor"><summary>Add punch</summary><form id="admin-correction-form" class="admin-form"><label>Employee <select id="admin-correction-employee" required></select></label><label>Date and time <input id="admin-correction-time" type="datetime-local" required /></label><label>Direction <select id="admin-correction-direction"><option value="in">Clock in</option><option value="out">Clock out</option></select></label><label>Replaces request (optional) <input id="admin-correction-replaces" readonly /></label><label>Reason <textarea id="admin-correction-reason" required maxlength="500"></textarea></label><button class="primary-btn" type="submit">Add punch</button></form></details>
-        </section>
         <section id="admin-payroll-panel" class="admin-card" hidden>
           <h2>Payroll</h2><div class="log-actions payroll-filters"><select id="payroll-employee" aria-label="Employee"></select><input id="payroll-month" type="month" aria-label="Month" /><button id="payroll-load" class="ghost-btn" type="button">Load</button><button id="payroll-export" class="primary-btn" type="button">Export CSV</button></div><div id="payroll-summary"></div><div id="payroll-records" class="table-wrap"></div><div id="payroll-audit" class="table-wrap"></div>
         </section>
@@ -408,6 +388,18 @@
           <p id="admin-status" class="status">Ready for admin action</p>
           <p id="admin-result" class="result"></p>
         </section>
+        <dialog id="add-punch-dialog" class="admin-dialog">
+          <form id="admin-correction-form" class="admin-form">
+            <div><h2>Add punch</h2><p class="dialog-date">Adds an approved Correction to an employee's record.</p></div>
+            <label>Employee <select id="admin-correction-employee" required></select></label>
+            <label>Date and time <input id="admin-correction-time" type="datetime-local" required /></label>
+            <label>Direction <select id="admin-correction-direction"><option value="in">Clock in</option><option value="out">Clock out</option></select></label>
+            <label>Replaces request (optional) <input id="admin-correction-replaces" readonly /></label>
+            <label>Reason <textarea id="admin-correction-reason" required maxlength="500"></textarea></label>
+            <p id="add-punch-error" class="result error" role="alert"></p>
+            <div class="employee-form-actions"><button id="add-punch-cancel" class="ghost-btn" type="button">Cancel</button><button class="primary-btn" type="submit">Add punch</button></div>
+          </form>
+        </dialog>
         <dialog id="payroll-adjustment-dialog" class="admin-dialog">
           <form id="payroll-adjustment-form" class="admin-form">
             <div><h2>Adjust day</h2><p id="payroll-adjustment-date" class="dialog-date"></p></div>

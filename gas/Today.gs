@@ -13,6 +13,12 @@ function scheduledToStartOn_(assignments, versions, employeeId, date) {
   return version.days.some(function (day) { return Number(day.weekday) === weekday; });
 }
 
+// Shifts of one employee whose clock-out never arrived, recent enough to still be worth fixing.
+function missingClockOutsFor_(employee, shifts, sinceMs) {
+  return shifts.filter(function (shift) { return shift.status === 'missing' && shift.startMs >= sinceMs; })
+    .map(function (shift) { return { employeeId: employee.employeeId, employeeName: employee.name, startedAt: new Date(shift.startMs).toISOString() }; });
+}
+
 function handleAdminGetToday_(request, runtimeConfig) {
   requireAdminSession_(request);
   const now = new Date();
@@ -30,9 +36,7 @@ function handleAdminGetToday_(request, runtimeConfig) {
   const missingClockOuts = [];
   const people = employees.map(function (employee) {
     const pairing = buildShifts_(punches[employee.employeeId] || [], now.getTime());
-    pairing.shifts.forEach(function (shift) {
-      if (shift.status === 'missing' && shift.startMs >= missingSince) missingClockOuts.push({ employeeId: employee.employeeId, employeeName: employee.name, startedAt: new Date(shift.startMs).toISOString() });
-    });
+    missingClockOutsFor_(employee, pairing.shifts, missingSince).forEach(function (item) { missingClockOuts.push(item); });
     const current = pairing.shifts.filter(function (shift) { return shift.status === 'open'; })[0];
     const started = pairing.shifts.filter(function (shift) { return shift.startDate === date; });
     const leave = leaves.filter(function (item) { return item.status === 'approved' && item.employeeId === employee.employeeId && item.startDate <= date && item.endDate >= date; })[0];

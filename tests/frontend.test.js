@@ -10,12 +10,12 @@ function app() {
     const item={value:'', textContent:'', innerHTML:'', disabled:false, hidden:false, dataset:{},children:[],classList:{toggle(){},add(){},remove(){},contains(){return false}},listeners:{},
       replaceChildren(...items){this.children=items;},append(...items){this.children.push(...items);},appendChild(child){this.children.push(child);return child;},
       insertRow(){return this.appendChild(element());},insertCell(){return this.appendChild(element());},createTBody(){return this.appendChild(element());},
-      addEventListener(name,fn){this.listeners[name]=fn;},setAttribute(name,value){this[name]=value;},removeAttribute(name){delete this[name];},focus(){},reset(){}};
+      addEventListener(name,fn){this.listeners[name]=fn;},setAttribute(name,value){this[name]=value;},removeAttribute(name){delete this[name];},focus(){},reset(){},replaceWith(other){this.replacedBy=other;},remove(){this.removed=true;},querySelector(){return null;}};
     return item;
   }
   const storage = new Map();
   const context = vm.createContext({console, URL, Date, Number, JSON, Math, setTimeout,clearTimeout, AbortController,
-    window:{location:new URL('https://tapin.test/'),history:{replaceState(){}},TAPIN_CONFIG:{GAS_WEB_APP_URL:'https://gas.test/'},crypto:{randomUUID:()=> 'uuid'},requestAnimationFrame(){return 0;},setInterval(){return 1;},clearInterval(){},scrollTo(){}},
+    window:{location:new URL('https://tapin.test/'),history:{replaceState(){}},TAPIN_CONFIG:{GAS_WEB_APP_URL:'https://gas.test/'},crypto:{randomUUID:()=> 'uuid'},requestAnimationFrame(){return 0;},setInterval(){return 1;},clearInterval(){},scrollTo(){},setTimeout(){return 1;},clearTimeout(){}},
     document:{body:{dataset:{}},createElement:element,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},querySelector(){return null;},querySelectorAll(){return [];}},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}, sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},navigator:{userAgent:'test'}});
   vm.runInContext(fs.readFileSync('web/app.js','utf8').replace(/^bootstrap\(\);$/m,''),context);
@@ -275,18 +275,6 @@ test('sub-pages replace the stage and the back link returns to it',()=>{
 });
 
 
-test('leave pages append then refresh resets and unknown duration cannot approve',async()=>{
-  const a=app(); a.elements.get('leave-status-select').value='pending';
-  a.run('var requests=[];postToBackend=async p=>{requests.push(p);return {leaves:[{requestId:String(requests.length),status:"pending",dayPart:requests.length===1?"am":"unknown"}],nextCursor:requests.length===1?"next":""}}');
-  await a.run('loadLeaveRequests()'); assert.match(a.elements.get('leave-body').innerHTML,/Morning/);
-  await a.run('loadLeaveRequests(true)');
-  assert.equal(a.run('requests[1].cursor'),'next');
-  assert.match(a.elements.get('leave-body').innerHTML,/Unknown duration/);
-  assert.equal((a.elements.get('leave-body').innerHTML.match(/data-leave-action="approved"/g)||[]).length,1);
-  await a.run('loadLeaveRequests()');assert.equal(a.run('requests[2].cursor'),'');
-  assert.doesNotMatch(a.elements.get('leave-body').innerHTML,/Morning/);
-});
-
 test('payroll audit shows adjustment values, provenance and warnings safely',()=>{
   const a=app();
   a.run('renderPayrollAudit({adjustments:[{adjustmentId:"adj",date:"2026-10-01",workHours:7,reason:"<review>",admin:"Boss",createdAt:"2026-10-02"}],terms:{salaryVersion:{versionId:"salary-1",effectiveMonth:"2026-10-01",provenance:"baseline"},warnings:["Unverified baseline"]},warnings:["Missing clock out"]})');
@@ -380,20 +368,6 @@ test('new employee current-month salary does not require historical confirmation
   assert.equal(confirmations,0);
 });
 
-test('correction history exposes audit metadata and reasoned revocation',async()=>{
-  const a=app();a.context.window.prompt=()=> 'Wrong time';
-  a.run('var calls=[];postToBackend=async p=>{calls.push(p);if(p.action==="adminGetCorrections")return {corrections:[{requestId:"c",status:"approved",employeeName:"Former",reviewedBy:"Boss",reviewedAt:"2026-10-23",origin:"admin",revocationReason:"",replacesRequestId:"previous"}]};return {employees:[]}}');
-  await a.run('loadAdminCorrections()');
-  const table=a.elements.get('correction-review').children[0];
-  const row=table.children[0].children[0];
-  assert.match(row.children[0].innerHTML,/<dt>Reviewed by<\/dt><dd>Boss<\/dd>/);
-  assert.match(row.children[0].innerHTML,/23 Oct 2026/);
-  const revoke=row.children.at(-1).children[0];
-  await revoke.onclick();
-  const payload=a.run('calls.find(p=>p.action==="adminRevokeCorrection")');
-  assert.equal(payload.reason,'Wrong time');assert.equal(payload.submissionId,'uuid');
-});
-
 test('retry IDs remain stable for one operation and change with input',()=>{
   const a=app();a.run('var serial=0;generateUUID=()=>String(++serial);var store={};');
   const first=a.run('stableSubmissionId(store,{time:"09:00"})');
@@ -433,17 +407,6 @@ test('editing an employee opens the collapsed editor with their current values',
   assert.equal(a.elements.get('employee-editor').open,true);
   assert.equal(a.elements.get('employee-name-input').value,'Alex');
   assert.equal(a.elements.get('employee-salary-input').value,5200);
-});
-
-test('replacing a revoked correction opens the direct-entry form and preserves the source link',async()=>{
-  const a=app();
-  a.run('postToBackend=async p=>p.action==="adminGetCorrections"?{corrections:[{requestId:"old",employeeId:"e1",status:"revoked",date:"2026-10-01",time:"09:00",punchType:"in"}]}:{employees:[{employeeId:"e1",name:"Alex"}]}');
-  await a.run('loadAdminCorrections()');
-  const row=a.elements.get('correction-review').children[0].children[0].children[0];
-  row.children.at(-1).children[0].onclick();
-  assert.equal(a.elements.get('correction-editor').open,true);
-  assert.equal(a.elements.get('admin-correction-replaces').value,'old');
-  assert.equal(a.elements.get('admin-correction-time').value,'2026-10-01T09:00');
 });
 
 test('one payroll adjustment form saves only supplied fields and keeps a reason',async()=>{
@@ -503,7 +466,8 @@ test('Today attention cards open the screen where the admin resolves each one', 
   a.context.__data = adminToday();
   a.run('state.todayData=__data;renderToday()');
   const cards = a.elements.get('today-attention').children;
-  assert.deepEqual(cards.map(card => card.dataset.adminView), ['corrections', 'leaves', 'corrections']);
+  assert.deepEqual(cards.map(card => card.dataset.adminView), ['leaves', 'leaves', 'leaves']);
+  assert.equal(cards[0].dataset.addPunchEmployee, 'e7');
   assert.match(texts(cards[0]).join('|'), /Missing clock-out.*Jamie/);
   assert.match(texts(cards[1]).join('|'), /Riley.*8 Oct – 9 Oct.*Annual leave.*Morning/s);
   assert.match(texts(cards[2]).join('|'), /Clock in · 6 Oct 08:55/);
@@ -565,7 +529,8 @@ test('each admin destination shows its own panels, title and back arrow', () => 
   const a = app();
   const expectations = {
     today: { panels: ['admin-today-panel'], title: 'Today', headerHidden: true, back: false },
-    leaves: { panels: ['admin-leaves-panel', 'admin-corrections-panel'], title: 'Requests', headerHidden: false, back: false },
+    leaves: { panels: ['admin-requests-panel'], title: 'Requests', headerHidden: false, back: false },
+    corrections: { panels: ['admin-requests-panel'], title: 'Requests', headerHidden: false, back: false },
     employees: { panels: ['admin-employees-panel', 'admin-schedules-panel'], title: 'People', headerHidden: false, back: false },
     payroll: { panels: ['admin-payroll-panel'], title: 'Payroll', headerHidden: false, back: false },
     more: { panels: ['admin-more-panel'], title: 'More', headerHidden: false, back: false },
@@ -573,7 +538,7 @@ test('each admin destination shows its own panels, title and back arrow', () => 
     calendar: { panels: ['admin-calendar-panel'], title: 'Calendar', headerHidden: false, back: true },
     config: { panels: ['admin-config-panel'], title: 'Settings', headerHidden: false, back: true },
   };
-  const allPanels = ['admin-today-panel', 'admin-more-panel', 'admin-employees-panel', 'admin-schedules-panel', 'admin-config-panel', 'admin-logs-panel', 'admin-leaves-panel', 'admin-calendar-panel', 'admin-corrections-panel', 'admin-payroll-panel'];
+  const allPanels = ['admin-today-panel', 'admin-more-panel', 'admin-employees-panel', 'admin-schedules-panel', 'admin-config-panel', 'admin-logs-panel', 'admin-requests-panel', 'admin-calendar-panel', 'admin-payroll-panel'];
   for (const [view, expected] of Object.entries(expectations)) {
     a.run(`state.adminView="${view}";renderAdminShell()`);
     for (const id of allPanels) assert.equal(a.elements.get(id).hidden, !expected.panels.includes(id), `${view}: ${id}`);
@@ -585,10 +550,10 @@ test('each admin destination shows its own panels, title and back arrow', () => 
 
 test('opening a destination loads everything its panels need', async () => {
   const a = app();
-  a.run('state.sessionRole="admin";var loaded=[];loadEmployees=async()=>{loaded.push("employees")};loadSchedules=async()=>{loaded.push("schedules")};loadLeaveRequests=async()=>{loaded.push("leaves")};loadAdminCorrections=async()=>{loaded.push("corrections")};refreshRequestsBadge=async()=>{};setAdminToken("t")');
+  a.run('state.sessionRole="admin";var loaded=[];loadEmployees=async()=>{loaded.push("employees")};loadSchedules=async()=>{loaded.push("schedules")};loadAdminRequests=async()=>{loaded.push("requests")};refreshRequestsBadge=async()=>{};setAdminToken("t")');
   await a.run('navigateAdmin("leaves")');
   await tick();
-  assert.deepEqual([...a.run('loaded')].sort(), ['corrections', 'leaves']);
+  assert.deepEqual([...a.run('loaded')], ['requests']);
   a.run('loaded.length=0');
   await a.run('navigateAdmin("employees")');
   await tick();
@@ -611,4 +576,204 @@ test('the admin lands on Today unless a view is asked for', () => {
   assert.equal(a.run('getAdminView()'), 'payroll');
   a.context.window.location = new URL('https://tapin.test/?role=admin&view=nonsense');
   assert.equal(a.run('getAdminView()'), 'today');
+});
+
+
+// ---------- Requests ----------
+const everyNode = node => [node, ...(node.children || []).filter(child => typeof child !== 'string').flatMap(everyNode)];
+const findButton = (root, label) => everyNode(root).find(node => node.textContent === label);
+const click = node => node.listeners.click();
+const submit = node => node.listeners.submit({ preventDefault() {} });
+
+const leaveRequest = (overrides = {}) => ({ kind: 'leave', requestId: 'l1', employeeId: 'e1', employeeName: 'Riley', status: 'pending', submittedAt: '2026-10-01T02:00:00.000Z', reason: 'Family event', leaveType: 'annual', startDate: '2026-10-08', endDate: '2026-10-09', dayPart: 'am', durationNeedsVerification: false, hasProof: false, ...overrides });
+const correctionRequest = (overrides = {}) => ({ kind: 'correction', requestId: 'c1', employeeId: 'e2', employeeName: 'Sam', status: 'pending', submittedAt: '2026-10-02T02:00:00.000Z', reason: 'Forgot', date: '2026-10-05', time: '09:00', punchType: 'in', origin: 'employee', ...overrides });
+
+function requestsApp(requests, extra = {}) {
+  const a = app();
+  a.context.__page = { requests, nextCursor: '', missingClockOuts: [], pendingCount: requests.filter(item => item.status === 'pending').length, ...extra };
+  a.run('state.sessionRole="admin";var calls=[];refreshRequestsBadge=async()=>{};postToBackend=async p=>{calls.push(p);return p.action==="adminGetRequests"?__page:{ok:true,employees:[{employeeId:"e1",name:"Riley"},{employeeId:"e2",name:"Sam"}]}}');
+  return a;
+}
+
+test('Requests loads the pending queue with Missing clock-outs on top and pages onward', async () => {
+  const a = requestsApp([leaveRequest(), correctionRequest()], { nextCursor: 'next', missingClockOuts: [{ employeeId: 'e7', employeeName: 'Jamie', startedAt: '2026-10-02T01:00:00.000Z' }] });
+  await a.run('loadAdminRequests()');
+  const cards = a.elements.get('requests-list').children;
+  assert.deepEqual(cards.map(card => card.dataset.kind), ['missing', 'leave', 'correction']);
+  assert.equal(a.run('calls[0].status'), 'pending');
+  assert.equal(a.elements.get('requests-load-more').hidden, false);
+  assert.equal(a.elements.get('requests-pending-count').textContent, '2');
+  assert.equal(a.elements.get('requests-badge').textContent, '3');
+  a.context.__page = { requests: [leaveRequest({ requestId: 'l2' })], nextCursor: '', missingClockOuts: [], pendingCount: 2 };
+  await a.run('loadAdminRequests(true)');
+  assert.equal(a.run('calls[1].cursor'), 'next');
+  assert.equal(a.elements.get('requests-list').children.length, 4);
+  assert.equal(a.elements.get('requests-load-more').hidden, true);
+});
+
+test('an empty queue says nothing is waiting', async () => {
+  const a = requestsApp([]);
+  await a.run('loadAdminRequests()');
+  assert.equal(a.elements.get('requests-empty').hidden, false);
+  assert.match(a.elements.get('requests-empty').textContent, /Nothing is waiting/);
+});
+
+test('the filter chips reload the list for that status and ignore unknown ones', async () => {
+  const a = requestsApp([]);
+  a.run('setRequestsFilter("approved")');
+  await tick();
+  assert.equal(a.run('calls[0].status'), 'approved');
+  a.run('setRequestsFilter("bogus")');
+  await tick();
+  assert.equal(a.run('calls.length'), 1);
+  assert.equal(a.run('state.requestsFilter'), 'approved');
+});
+
+test('a card shows what the admin needs to decide', async () => {
+  const a = requestsApp([leaveRequest({ hasProof: true, leaveType: 'sick' }), correctionRequest({ origin: 'admin', reviewedBy: 'boss', status: 'approved' })]);
+  await a.run('loadAdminRequests()');
+  const [leaveCard, correctionCard] = a.elements.get('requests-list').children;
+  const leaveText = texts(leaveCard).join('|');
+  assert.match(leaveText, /Riley/);
+  assert.match(leaveText, /8 Oct 2026 – 9 Oct 2026.*Sick leave.*Morning/);
+  assert.match(leaveText, /Family event/);
+  assert.ok(findButton(leaveCard, 'View proof'));
+  assert.match(texts(correctionCard).join('|'), /Clock in · 5 Oct 2026 09:00/);
+  assert.match(texts(correctionCard).join('|'), /Added by.*boss/);
+});
+
+test('a pending leave with an unknown duration cannot be approved', async () => {
+  const a = requestsApp([leaveRequest({ dayPart: '', durationNeedsVerification: true })]);
+  await a.run('loadAdminRequests()');
+  const card = a.elements.get('requests-list').children[0];
+  assert.match(texts(card).join('|'), /needs verification before it can be approved/);
+  assert.equal(findButton(card, 'Approve leave').disabled, true);
+});
+
+test('approving is one tap and the card shows the new status where it stood', async () => {
+  const a = requestsApp([leaveRequest(), correctionRequest()]);
+  await a.run('loadAdminRequests()');
+  const [leaveCard, correctionCard] = a.elements.get('requests-list').children;
+  await click(findButton(leaveCard, 'Approve leave'));
+  await tick();
+  const sent = a.run('calls.find(p=>p.action==="adminUpdateLeaveStatus")');
+  assert.equal(sent.status, 'approved');
+  assert.equal(sent.requestId, 'l1');
+  assert.ok(leaveCard.replacedBy, 'the card was replaced in place');
+  assert.match(texts(leaveCard.replacedBy).join('|'), /Approved/);
+  assert.equal(findButton(leaveCard.replacedBy, 'Approve leave'), undefined);
+  await click(findButton(correctionCard, 'Approve correction'));
+  await tick();
+  assert.equal(a.run('calls.find(p=>p.action==="adminUpdateCorrection")').status, 'approved');
+});
+
+test('rejecting asks for a note first and sends nothing until there is one', async () => {
+  const a = requestsApp([leaveRequest()]);
+  await a.run('loadAdminRequests()');
+  const card = a.elements.get('requests-list').children[0];
+  click(findButton(card, 'Reject'));
+  const form = card.children.find(child => child.className === 'request-note-form');
+  assert.ok(form, 'a note form opened');
+  const field = form.children[0];
+  field.value = '   ';
+  await submit(form);
+  assert.equal(a.run('calls.some(p=>p.action==="adminUpdateLeaveStatus")'), false);
+  assert.match(texts(card).join('|'), /Add a note first/);
+  field.value = 'Peak week';
+  await submit(form);
+  await tick();
+  const sent = a.run('calls.find(p=>p.action==="adminUpdateLeaveStatus")');
+  assert.equal(sent.status, 'rejected');
+  assert.equal(sent.reviewNote, 'Peak week');
+  assert.match(texts(card.replacedBy).join('|'), /Rejected.*Peak week/s);
+});
+
+test('a decision the server refuses leaves the card in place and says why', async () => {
+  const a = requestsApp([leaveRequest()]);
+  await a.run('loadAdminRequests()');
+  a.run('postToBackend=async()=>{throw new Error("Approved leave exceeds scheduled hours")}');
+  const card = a.elements.get('requests-list').children[0];
+  const approve = findButton(card, 'Approve leave');
+  await click(approve);
+  await tick();
+  assert.equal(card.replacedBy, undefined);
+  assert.match(texts(card).join('|'), /exceeds scheduled hours/);
+  assert.equal(approve.disabled, false);
+});
+
+test('cancelling approved leave needs a second tap', async () => {
+  const a = requestsApp([leaveRequest({ status: 'approved' })]);
+  await a.run('loadAdminRequests()');
+  a.context.__page = { requests: [], nextCursor: '', missingClockOuts: [], pendingCount: 0 };
+  const card = a.elements.get('requests-list').children[0];
+  const cancel = findButton(card, 'Cancel leave');
+  click(cancel);
+  assert.equal(a.run('calls.some(p=>p.action==="adminUpdateLeaveStatus")'), false);
+  assert.match(cancel.textContent, /Tap again/);
+  click(cancel);
+  await tick();
+  assert.equal(a.run('calls.find(p=>p.action==="adminUpdateLeaveStatus")').status, 'cancelled');
+});
+
+test('revoking a correction needs a reason and keeps one retry id for the same reason', async () => {
+  const a = requestsApp([correctionRequest({ status: 'approved' })]);
+  await a.run('loadAdminRequests()');
+  const card = a.elements.get('requests-list').children[0];
+  click(findButton(card, 'Revoke'));
+  const form = card.children.find(child => child.className === 'request-note-form');
+  form.children[0].value = 'Wrong time';
+  await submit(form);
+  await tick();
+  const sent = a.run('calls.find(p=>p.action==="adminRevokeCorrection")');
+  assert.equal(sent.reason, 'Wrong time');
+  assert.equal(sent.submissionId, 'uuid');
+  assert.match(texts(card.replacedBy).join('|'), /Revoked.*Wrong time/s);
+});
+
+test('replacing a revoked correction opens Add punch prefilled and linked to the source', async () => {
+  const a = requestsApp([correctionRequest({ status: 'revoked' })]);
+  await a.run('loadAdminRequests()');
+  await click(findButton(a.elements.get('requests-list').children[0], 'Replace'));
+  await tick();
+  assert.equal(a.elements.get('add-punch-dialog').open, true);
+  assert.equal(a.elements.get('admin-correction-replaces').value, 'c1');
+  assert.equal(a.elements.get('admin-correction-time').value, '2026-10-05T09:00');
+  assert.equal(a.elements.get('admin-correction-employee').value, 'e2');
+  assert.equal(a.elements.get('admin-correction-direction').value, 'in');
+});
+
+test('a Missing clock-out card opens Add punch ready for a clock-out', async () => {
+  const a = requestsApp([], { missingClockOuts: [{ employeeId: 'e7', employeeName: 'Jamie', startedAt: '2026-10-02T01:00:00.000Z' }] });
+  await a.run('loadAdminRequests()');
+  await click(findButton(a.elements.get('requests-list').children[0], 'Add clock-out'));
+  await tick();
+  assert.equal(a.elements.get('add-punch-dialog').open, true);
+  assert.equal(a.elements.get('admin-correction-direction').value, 'out');
+});
+
+test('adding a punch sends a stable retry id, closes the dialog and refreshes the queue', async () => {
+  const a = requestsApp([]);
+  a.run('state.adminView="leaves"');
+  const form = a.context.document.getElementById('admin-correction-form');
+  a.context.document.getElementById('admin-correction-employee').value = 'e2';
+  a.context.document.getElementById('admin-correction-time').value = '2026-10-05T18:00';
+  a.context.document.getElementById('admin-correction-direction').value = 'out';
+  a.context.document.getElementById('admin-correction-reason').value = ' Forgot to clock out ';
+  a.context.document.getElementById('add-punch-dialog').open = true;
+  await a.run('submitAddPunch(document.getElementById("admin-correction-form"))');
+  const sent = a.run('calls.find(p=>p.action==="adminAddCorrection")');
+  assert.deepEqual([sent.employeeId, sent.date, sent.time, sent.punchType, sent.reason, sent.submissionId], ['e2', '2026-10-05', '18:00', 'out', 'Forgot to clock out', 'uuid']);
+  assert.equal(a.context.document.getElementById('add-punch-dialog').open, false);
+  assert.equal(a.run('calls.some(p=>p.action==="adminGetRequests")'), true);
+  assert.equal(form.dataset.busy, undefined);
+});
+
+test('a punch the server rejects stays in the dialog with the reason', async () => {
+  const a = requestsApp([]);
+  a.run('postToBackend=async()=>{throw new Error("A shift cannot be longer than 16 hours")}');
+  a.context.document.getElementById('add-punch-dialog').open = true;
+  a.context.document.getElementById('admin-correction-time').value = '2026-10-06T02:00';
+  await a.run('submitAddPunch(document.getElementById("admin-correction-form"))');
+  assert.equal(a.context.document.getElementById('add-punch-dialog').open, true);
+  assert.match(a.context.document.getElementById('add-punch-error').textContent, /16 hours/);
 });

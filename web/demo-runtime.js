@@ -411,6 +411,7 @@
           employeeLogin: handleEmployeeLogin_,
           employeeLogout: handleEmployeeLogout_,
           adminGetToday: handleAdminGetToday_,
+          adminGetRequests: handleAdminGetRequests_,
           adminGetScheduleGroups: handleAdminGetScheduleGroups_,
           adminSaveScheduleGroup: handleAdminSaveScheduleGroup_,
           adminDeleteScheduleGroup: handleAdminDeleteScheduleGroup_,
@@ -3066,6 +3067,103 @@
         return jsonResponse_(true, "Correction revoked", { requestId: correction.requestId, status: "revoked", warnings: punchWarnings_(effectivePunches_(runtimeConfig, correction.employeeId, correction.date)) });
       });
     }
+    const REQUESTS_STATUS_FILTERS = ["pending", "approved", "rejected", "all"];
+    function leaveAsRequest_(leave) {
+      return {
+        kind: "leave",
+        requestId: leave.requestId,
+        employeeId: leave.employeeId,
+        employeeName: leave.employeeName,
+        status: leave.status,
+        submittedAt: leave.submittedAt,
+        reason: leave.reason,
+        leaveType: leave.leaveType,
+        startDate: leave.startDate,
+        endDate: leave.endDate,
+        dayPart: leave.dayPart,
+        durationNeedsVerification: ["full", "am", "pm"].indexOf(leave.dayPart) < 0,
+        hasProof: Boolean(leave.evidenceUrl),
+        reviewedBy: leave.reviewedBy,
+        reviewedAt: leave.reviewedAt,
+        reviewNote: leave.reviewNote,
+        cancelledBy: leave.cancelledBy,
+        cancelledAt: leave.cancelledAt
+      };
+    }
+    function correctionAsRequest_(correction) {
+      return {
+        kind: "correction",
+        requestId: correction.requestId,
+        employeeId: correction.employeeId,
+        employeeName: correction.employeeName,
+        status: correction.status,
+        submittedAt: correction.submittedAt,
+        reason: correction.reason,
+        date: correction.date,
+        time: correction.time,
+        punchType: correction.punchType,
+        origin: correction.origin,
+        reviewedBy: correction.reviewedBy,
+        reviewedAt: correction.reviewedAt,
+        reviewNote: correction.reviewNote,
+        revokedBy: correction.revokedBy,
+        revokedAt: correction.revokedAt,
+        revocationReason: correction.revocationReason,
+        replacesRequestId: correction.replacesRequestId
+      };
+    }
+    function requestSortKey_(item) {
+      return item.submittedAt + "|" + item.kind + ":" + item.requestId;
+    }
+    function handleAdminGetRequests_(request, runtimeConfig) {
+      requireAdminSession_(request);
+      const status = normalizeText_(request.status) || "pending";
+      if (REQUESTS_STATUS_FILTERS.indexOf(status) < 0) throw new Error("Invalid request status filter");
+      const limit = Math.min(sanitizeLimit_(request.limit), 200);
+      const direction = status === "pending" ? 1 : -1;
+      const compare = function(a, b) {
+        return direction * requestSortKey_(a).localeCompare(requestSortKey_(b));
+      };
+      const everything = leaveRows_(runtimeConfig).map(leaveAsRequest_).concat(correctionRows_(runtimeConfig).map(correctionAsRequest_));
+      const pendingCount = everything.filter(function(item) {
+        return item.status === "pending";
+      }).length;
+      let matching = everything.filter(function(item) {
+        return status === "all" || item.status === status;
+      }).sort(compare);
+      if (request.cursor) {
+        let cursor;
+        try {
+          cursor = JSON.parse(request.cursor);
+        } catch (_error) {
+          throw new Error("Invalid request page cursor");
+        }
+        if (cursor.status !== status || typeof cursor.key !== "string") throw new Error("Invalid request page cursor");
+        matching = matching.filter(function(item) {
+          return direction * requestSortKey_(item).localeCompare(cursor.key) > 0;
+        });
+      }
+      const page = matching.slice(0, limit);
+      const last = page[page.length - 1];
+      const nextCursor = matching.length > limit && last ? JSON.stringify({ status, key: requestSortKey_(last) }) : "";
+      const missingClockOuts = [];
+      if (status === "pending" && !request.cursor) {
+        const now = new Date2();
+        const since = now.getTime() - TODAY_MISSING_CLOCK_OUT_DAYS * 864e5;
+        const punches = allEffectivePunchesByEmployee_(runtimeConfig);
+        employeeRows_(runtimeConfig).filter(function(employee) {
+          return employee.status === "active" && employee.employeeId;
+        }).forEach(function(employee) {
+          missingClockOutsFor_(employee, buildShifts_(punches[employee.employeeId] || [], now.getTime()).shifts, since).forEach(function(item) {
+            missingClockOuts.push(item);
+          });
+        });
+        missingClockOuts.sort(function(a, b) {
+          return a.startedAt.localeCompare(b.startedAt) || a.employeeId.localeCompare(b.employeeId);
+        });
+      }
+      return jsonResponse_(true, "Requests loaded", { requests: page, nextCursor, missingClockOuts, pendingCount });
+    }
     const TERM_SHEETS_ = {
       salaries: { name: "SalaryHistory", headers: ["VersionID", "EmployeeID", "EffectiveDate", "Amount", "Reason", "Actor", "CreatedAt", "Provenance"] },
       schedules: { name: "ScheduleVersions", headers: ["VersionID", "GroupID", "EffectiveDate", "DaysJSON", "Reason", "Actor", "CreatedAt", "Provenance"] },
@@ -3352,6 +3450,13 @@
         return Number(day.weekday) === weekday;
       });
     }
+    function missingClockOutsFor_(employee, shifts, sinceMs) {
+      return shifts.filter(function(shift) {
+        return shift.status === "missing" && shift.startMs >= sinceMs;
+      }).map(function(shift) {
+        return { employeeId: employee.employeeId, employeeName: employee.name, startedAt: new Date2(shift.startMs).toISOString() };
+      });
+    }
     function handleAdminGetToday_(request, runtimeConfig) {
       requireAdminSession_(request);
       const now = new Date2();
@@ -3373,8 +3478,8 @@
       const missingClockOuts = [];
       const people = employees.map(function(employee) {
         const pairing = buildShifts_(punches[employee.employeeId] || [], now.getTime());
-        pairing.shifts.forEach(function(shift) {
-          if (shift.status === "missing" && shift.startMs >= missingSince) missingClockOuts.push({ employeeId: employee.employeeId, employeeName: employee.name, startedAt: new Date2(shift.startMs).toISOString() });
+        missingClockOutsFor_(employee, pairing.shifts, missingSince).forEach(function(item) {
+          missingClockOuts.push(item);
         });
         const current = pairing.shifts.filter(function(shift) {
           return shift.status === "open";

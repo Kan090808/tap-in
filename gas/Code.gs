@@ -106,6 +106,7 @@ function doPost(e) {
       employeeLogin: handleEmployeeLogin_,
       employeeLogout: handleEmployeeLogout_,
       adminGetToday: handleAdminGetToday_,
+      adminGetRequests: handleAdminGetRequests_,
       adminGetScheduleGroups: handleAdminGetScheduleGroups_,
       adminSaveScheduleGroup: handleAdminSaveScheduleGroup_,
       adminDeleteScheduleGroup: handleAdminDeleteScheduleGroup_,

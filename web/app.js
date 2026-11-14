@@ -22,7 +22,7 @@ const EMPLOYEE_SESSION_ACTIONS = ["punch", "submitLeave", "employeeGetCalendar",
 const ADMIN_VIEWS = ["today", "employees", "config", "logs", "leaves", "calendar", "schedules", "corrections", "payroll", "more"];
 // Which bottom-nav destination each view belongs to, and which panels a view shows.
 const ADMIN_VIEW_SECTION = { today: "today", leaves: "leaves", corrections: "leaves", employees: "employees", schedules: "employees", payroll: "payroll", more: "more", logs: "more", calendar: "more", config: "more" };
-const ADMIN_VIEW_PANELS = { today: ["today"], leaves: ["leaves", "corrections"], corrections: ["leaves", "corrections"], employees: ["employees", "schedules"], schedules: ["employees", "schedules"], payroll: ["payroll"], more: ["more"], logs: ["logs"], calendar: ["calendar"], config: ["config"] };
+const ADMIN_VIEW_PANELS = { today: ["today"], leaves: ["requests"], corrections: ["requests"], employees: ["employees", "schedules"], schedules: ["employees", "schedules"], payroll: ["payroll"], more: ["more"], logs: ["logs"], calendar: ["calendar"], config: ["config"] };
 const ADMIN_PAGE_TITLES = { today: "Today", leaves: "Requests", corrections: "Requests", employees: "People", schedules: "People", payroll: "Payroll", more: "More", logs: "Attendance", calendar: "Calendar", config: "Settings" };
 const ADMIN_BACK_VIEWS = ["logs", "calendar", "config"];
 
@@ -40,6 +40,11 @@ const state = {
   adminView: getAdminView(),
   punchBusy: false,
   shift: null,
+  requestsFilter: "pending",
+  requestRows: [],
+  requestsCursor: "",
+  requestsQuery: 0,
+  missingRows: [],
   todayDate: "",
   todayData: null,
   todayRequestId: 0,
@@ -128,7 +133,6 @@ const ui = {
   reloadEmployeesBtn: document.getElementById("reload-employees-btn"),
   employeesBody: document.getElementById("employees-body"),
   adminLogsPanel: document.getElementById("admin-logs-panel"),
-  adminLeavesPanel: document.getElementById("admin-leaves-panel"),
   adminCalendarPanel: document.getElementById("admin-calendar-panel"),
   configForm: document.getElementById("config-form"),
   spreadsheetIdInput: document.getElementById("spreadsheet-id-input"),
@@ -140,9 +144,6 @@ const ui = {
   reloadLogsBtn: document.getElementById("reload-logs-btn"),
   limitSelect: document.getElementById("limit-select"),
   logsBody: document.getElementById("logs-body"),
-  leaveStatusSelect: document.getElementById("leave-status-select"),
-  reloadLeaveBtn: document.getElementById("reload-leave-btn"),
-  leaveBody: document.getElementById("leave-body"),
   adminCalPrev: document.getElementById("admin-cal-prev"),
   adminCalNext: document.getElementById("admin-cal-next"),
   adminCalYearSel: document.getElementById("admin-cal-year"),
@@ -153,6 +154,15 @@ const ui = {
 };
 Object.assign(ui, {
   adminTodayPanel: document.getElementById("admin-today-panel"),
+  adminRequestsPanel: document.getElementById("admin-requests-panel"),
+  requestsList: document.getElementById("requests-list"),
+  requestsEmpty: document.getElementById("requests-empty"),
+  requestsLoadMore: document.getElementById("requests-load-more"),
+  requestsPendingCount: document.getElementById("requests-pending-count"),
+  addPunchBtn: document.getElementById("add-punch-btn"),
+  addPunchDialog: document.getElementById("add-punch-dialog"),
+  addPunchError: document.getElementById("add-punch-error"),
+  addPunchCancel: document.getElementById("add-punch-cancel"),
   adminMorePanel: document.getElementById("admin-more-panel"),
   adminPageHeader: document.getElementById("admin-page-header"),
   adminPageTitle: document.getElementById("admin-page-title"),
@@ -167,7 +177,6 @@ Object.assign(ui, {
   todayAttention: document.getElementById("today-attention"),
   todayGroups: document.getElementById("today-groups"),
   adminSchedulesPanel: document.getElementById("admin-schedules-panel"),
-  adminCorrectionsPanel: document.getElementById("admin-corrections-panel"),
   adminPayrollPanel: document.getElementById("admin-payroll-panel")
 });
 
@@ -779,7 +788,7 @@ function renderAdminShell() {
   const shown = ADMIN_VIEW_PANELS[view];
   const panels = {
     today: ui.adminTodayPanel, more: ui.adminMorePanel, employees: ui.adminEmployeesPanel, config: ui.adminConfigPanel, logs: ui.adminLogsPanel,
-    leaves: ui.adminLeavesPanel, calendar: ui.adminCalendarPanel, schedules: ui.adminSchedulesPanel, corrections: ui.adminCorrectionsPanel, payroll: ui.adminPayrollPanel
+    requests: ui.adminRequestsPanel, calendar: ui.adminCalendarPanel, schedules: ui.adminSchedulesPanel, payroll: ui.adminPayrollPanel
   };
   Object.keys(panels).forEach(function (key) {
     if (panels[key]) panels[key].hidden = shown.indexOf(key) < 0;
@@ -880,10 +889,10 @@ async function loadAdminView(view) {
     employees: function () { return Promise.all([loadEmployees(), loadSchedules()]); },
     config: loadConfig,
     logs: loadLogs,
-    leaves: function () { return Promise.all([loadLeaveRequests(), loadAdminCorrections()]); },
+    leaves: loadAdminRequests,
     calendar: function () { return loadAdminCalendar(true); },
     schedules: function () { return Promise.all([loadEmployees(), loadSchedules()]); },
-    corrections: function () { return Promise.all([loadLeaveRequests(), loadAdminCorrections()]); },
+    corrections: loadAdminRequests,
     payroll: loadPayroll
   };
   const token = getAdminToken();
@@ -1731,33 +1740,6 @@ async function loadLogs() {
   renderLogs(data.logs || []);
 }
 
-function renderLeaveTable(leaves) {
-  if (!ui.leaveBody) {
-    return;
-  }
-  if (!leaves.length) {
-    ui.leaveBody.innerHTML = '<tr><td colspan="4">No requests</td></tr>';
-    return;
-  }
-  ui.leaveBody.innerHTML = leaves
-    .map(function (item) {
-      const actionCell =
-        (item.status === "pending"
-          ? (['full','am','pm'].includes(item.dayPart) ? '<button class="primary-btn" data-leave-action="approved" data-request-id="' + escapeHtml(item.requestId) + '">Approve</button>' : '') +
-            '<button class="ghost-btn" data-leave-action="rejected" data-request-id="' + escapeHtml(item.requestId) + '">Reject</button>'
-          : "") +
-        (item.leaveType === "sick" ? '<button class="ghost-btn" data-leave-action="proof" data-request-id="' + escapeHtml(item.requestId) + '">Proof</button>' : "");
-      const cancelAction=(item.status === "pending" || item.status === "approved") ? '<button class="ghost-btn" data-leave-action="cancelled" data-request-id="'+escapeHtml(item.requestId)+'">Cancel request</button>' : '';
-      return '<tr>' +
-        '<td class="record-main" data-label="Employee"><strong class="record-name">' + escapeHtml(item.employeeName) + '</strong><span class="record-subtitle">' + escapeHtml(getLeaveTypeLabel(item.leaveType)) + '</span>' + recordDetails([["Reason", item.reason], ["Submitted", adminDate(item.submittedAt, true)], ["Reviewed by", item.reviewedBy], ["Review note", item.reviewNote], ["Cancelled by", item.cancelledBy], ["Cancelled", adminDate(item.cancelledAt, true)], ["Request ID", item.requestId]],cancelAction) + '</td>' +
-        '<td data-label="Dates"><div>' + escapeHtml(adminDate(item.startDate)) + (item.endDate !== item.startDate ? ' – ' + escapeHtml(adminDate(item.endDate)) : '') + '<span class="record-subtitle">' + escapeHtml({full:"Full day",am:"Morning",pm:"Afternoon"}[item.dayPart] || "Unknown duration — verify before approval") + '</span></div></td>' +
-        '<td data-label="Status">' + statusBadge(item.status) + '</td>' +
-        '<td class="record-actions" data-label="Actions">' + actionCell + '</td>' +
-      "</tr>";
-    })
-    .join("");
-}
-
 function getLeaveTypeLabel(value) {
   const labels = {
     sick: "Sick leave",
@@ -1766,48 +1748,6 @@ function getLeaveTypeLabel(value) {
     other: "Other"
   };
   return labels[value] || value || "Unknown";
-}
-
-async function loadLeaveRequests(append) {
-  const query = ++state.leaveQuery;
-  const filter = ui.leaveStatusSelect ? ui.leaveStatusSelect.value : "pending";
-  if (append !== true) { state.leaveRows = []; state.leaveCursor = ""; }
-  const more = document.getElementById("leave-load-more");
-  if (more) more.disabled = true;
-  try {
-  const data = await postToBackend({
-    action: "adminGetLeaveRequests",
-    token: getAdminToken(),
-    status: filter,
-    limit: 100,
-    cursor: state.leaveCursor
-  });
-  if (query !== state.leaveQuery) return;
-  const merged = new Map(state.leaveRows.map(function (row) { return [row.requestId, row]; }));
-  (data.leaves || []).forEach(function (row) { merged.set(row.requestId, row); });
-  state.leaveRows = Array.from(merged.values());
-  state.leaveCursor = data.nextCursor || "";
-  renderLeaveTable(state.leaveRows);
-  if (more) more.hidden = !state.leaveCursor;
-  } finally { if (more && query === state.leaveQuery) more.disabled = false; }
-}
-
-async function handleLeaveAction(requestId, status) {
-  try {
-    setAdminStatus(status === "approved" ? "Approving..." : status === "cancelled" ? "Cancelling..." : "Rejecting...");
-    await postToBackend({
-      action: "adminUpdateLeaveStatus",
-      token: getAdminToken(),
-      requestId: requestId,
-      status: status
-    });
-    setAdminStatus(status === "approved" ? "Approved" : status === "cancelled" ? "Cancelled" : "Rejected");
-    setAdminResult("", false);
-    await loadLeaveRequests();
-  } catch (error) {
-    setAdminStatus("Action failed");
-    setAdminResult(error.message || "Unknown error", true);
-  }
 }
 
 async function handleLeaveEvidence(requestId) {
@@ -1931,6 +1871,7 @@ function bindAdminViewNavigation() {
     if (!link || state.sessionRole !== "admin" || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     navigateAdmin(link.dataset.adminView);
+    if (link.dataset.addPunchEmployee) void openAddPunch({ employeeId: link.dataset.addPunchEmployee, direction: "out" });
   });
 }
 
@@ -1952,23 +1893,9 @@ function bindEvents() {
   initializeTermsDates();
   const historicalTerms = document.getElementById("historical-terms-form");
   if (historicalTerms) historicalTerms.addEventListener("submit", function(event) { event.preventDefault(); void saveHistoricalTerms(); });
-  const moreLeaves = document.getElementById("leave-load-more");
-  if (moreLeaves) moreLeaves.onclick = function () { void loadLeaveRequests(true).catch(function (error) { setAdminResult(error.message, true); }); };
   const employeeFilter = document.getElementById("employee-status-filter");
   if (employeeFilter) employeeFilter.onchange = function () { resetEmployeeForm(); void loadEmployees().catch(function (error) { setAdminResult(error.message, true); }); };
-  ["correction-status-filter", "correction-refresh"].forEach(function (id) {
-    const element = document.getElementById(id);
-    if (element) element[id === "correction-refresh" ? "onclick" : "onchange"] = function () { void loadAdminCorrections().catch(function (error) { setAdminResult(error.message, true); }); };
-  });
   bindAdminViewNavigation();
-  if (ui.leaveBody) ui.leaveBody.addEventListener("click", function (event) {
-    const button = event.target.closest("button[data-leave-action][data-request-id]");
-    if (!button || !ui.leaveBody.contains(button)) return;
-    const action = button.dataset.leaveAction;
-    const requestId = button.dataset.requestId;
-    if (action === "proof") void handleLeaveEvidence(requestId);
-    else if (["approved", "rejected", "cancelled"].includes(action)) void handleLeaveAction(requestId, action);
-  });
   if (ui.correctionForm) ui.correctionForm.addEventListener("submit", async function(event) {
     event.preventDefault();const value=document.getElementById("correction-time").value;
     try { await postToBackend({action:"employeeSubmitCorrection",deviceUUID:getOrCreateDeviceUUID(),date:value.slice(0,10),time:value.slice(11,16),punchType:document.getElementById("correction-direction").value,reason:document.getElementById("correction-reason").value.trim()});ui.correctionForm.reset();setEmployeeResult("Correction request submitted",false);await loadEmployeeCorrections(); }
@@ -1978,19 +1905,13 @@ function bindEvents() {
   if(scheduleForm)scheduleForm.addEventListener("submit",async function(event){event.preventDefault();const days=Array.from(document.querySelectorAll("#schedule-days .schedule-day")).filter(function(row){return row.querySelector("[data-weekday]").checked;}).map(function(row){return {weekday:Number(row.querySelector("[data-weekday]").dataset.weekday),start:row.querySelector("[data-start]").value,end:row.querySelector("[data-end]").value};});try{const terms=termsChangeFields(false,true,true);await postToBackend(Object.assign({action:"adminSaveScheduleGroup",token:getAdminToken(),groupId:document.getElementById("schedule-id").value,name:document.getElementById("schedule-name").value.trim(),days:days},terms));scheduleForm.reset();document.getElementById("schedule-id").value="";initializeTermsDates();await loadSchedules();setAdminResult("Schedule group saved",false);}catch(error){setAdminResult(error.message||"Could not save group",true);}});
   const scheduleCancel=document.getElementById("schedule-cancel");if(scheduleCancel)scheduleCancel.onclick=function(){scheduleForm.reset();document.getElementById("schedule-id").value="";initializeTermsDates();document.getElementById("schedule-editor").open=false;document.getElementById("schedule-editor-title").textContent="Add schedule";};
   const adminCorrectionForm=document.getElementById("admin-correction-form");
-  if(adminCorrectionForm) adminCorrectionForm.addEventListener("submit", async function(event) {
-    event.preventDefault();
-    if (adminCorrectionForm.dataset.busy) return;
-    adminCorrectionForm.dataset.busy = "true";
-    const value = document.getElementById("admin-correction-time").value;
-    const payload = {action:"adminAddCorrection",token:getAdminToken(),employeeId:document.getElementById("admin-correction-employee").value,date:value.slice(0,10),time:value.slice(11,16),punchType:document.getElementById("admin-correction-direction").value,reason:document.getElementById("admin-correction-reason").value.trim(),replacesRequestId:document.getElementById("admin-correction-replaces").value.trim()};
-    try {
-      await postToBackend(Object.assign(payload, {submissionId:stableSubmissionId(adminCorrectionForm.dataset, payload)}));
-      adminCorrectionForm.reset(); delete adminCorrectionForm.dataset.submissionId; delete adminCorrectionForm.dataset.operation;
-      document.getElementById("correction-editor").open=false;
-      await loadAdminCorrections(); setAdminResult("Punch added",false);
-    } catch(error) { setAdminResult(error.message || "Could not add punch",true); }
-    finally { delete adminCorrectionForm.dataset.busy; }
+  if(adminCorrectionForm) adminCorrectionForm.addEventListener("submit", function(event) { event.preventDefault(); void submitAddPunch(adminCorrectionForm); });
+  if (ui.addPunchBtn) ui.addPunchBtn.addEventListener("click", function () { void openAddPunch(); });
+  if (ui.addPunchCancel) ui.addPunchCancel.addEventListener("click", closeAddPunch);
+  if (ui.requestsLoadMore) ui.requestsLoadMore.addEventListener("click", function () { void loadAdminRequests(true).catch(function (error) { setAdminResult(error.message || "Could not load more", true); }); });
+  document.addEventListener("click", function (event) {
+    const chip = event.target.closest ? event.target.closest("[data-requests-filter]") : null;
+    if (chip) setRequestsFilter(chip.dataset.requestsFilter);
   });
   const payrollLoad=document.getElementById("payroll-load");if(payrollLoad)payrollLoad.onclick=function(){void loadPayroll().catch(function(e){setAdminResult(e.message,true);});};
   const payrollExport=document.getElementById("payroll-export");if(payrollExport)payrollExport.onclick=async function(){const employeeId=document.getElementById("payroll-employee").value;const parts=document.getElementById("payroll-month").value.split("-").map(Number);if(!employeeId||parts.length!==2)return;try{const data=await postToBackend({action:"adminExportMonthlyCsv",token:getAdminToken(),employeeId:employeeId,year:parts[0],month:parts[1]});const blob=new Blob([data.csv||""],{type:"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=data.fileName||"attendance.csv";a.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);}catch(e){setAdminResult(e.message,true);}};
@@ -2189,34 +2110,6 @@ function bindEvents() {
         setAdminStatus("Loading attendance logs...");
         await loadLogs();
         setAdminStatus("Attendance logs updated");
-        setAdminResult("", false);
-      } catch (error) {
-        setAdminStatus("Could not load");
-        setAdminResult(error.message || "Unknown error", true);
-      }
-    });
-  }
-
-  if (ui.reloadLeaveBtn) {
-    ui.reloadLeaveBtn.addEventListener("click", async function () {
-      try {
-        setAdminStatus("Loading leave requests...");
-        await loadLeaveRequests();
-        setAdminStatus("Leave requests updated");
-        setAdminResult("", false);
-      } catch (error) {
-        setAdminStatus("Could not load");
-        setAdminResult(error.message || "Unknown error", true);
-      }
-    });
-  }
-
-  if (ui.leaveStatusSelect) {
-    ui.leaveStatusSelect.addEventListener("change", async function () {
-      try {
-        setAdminStatus("Loading leave requests...");
-        await loadLeaveRequests();
-        setAdminStatus("Leave requests updated");
         setAdminResult("", false);
       } catch (error) {
         setAdminStatus("Could not load");
@@ -2452,10 +2345,11 @@ function renderToday() {
   syncTodayTimer();
 }
 
-function todayCard(view, kind, name, detail) {
+function todayCard(view, kind, name, detail, extra) {
   const card = todayEl("a", "today-card");
   card.href = "./index.html?role=admin&view=" + view;
   card.dataset.adminView = view;
+  if (extra && extra.addPunchEmployee) card.dataset.addPunchEmployee = extra.addPunchEmployee;
   card.append(todayEl("span", "today-card-kind", kind), todayEl("span", "today-card-name", name), todayEl("span", "today-card-detail", detail));
   return card;
 }
@@ -2465,14 +2359,14 @@ function renderTodayAttention(data) {
   if (!box) return;
   box.replaceChildren();
   data.attention.missingClockOuts.forEach(function (item) {
-    box.append(todayCard("corrections", "Missing clock-out", item.employeeName, "Shift started " + formatMoment(Date.parse(item.startedAt))));
+    box.append(todayCard("leaves", "Missing clock-out", item.employeeName, "Shift started " + formatMoment(Date.parse(item.startedAt)), { addPunchEmployee: item.employeeId }));
   });
   data.attention.leaves.forEach(function (item) {
     const range = item.startDate === item.endDate ? formatShortDate(item.startDate) : formatShortDate(item.startDate) + " – " + formatShortDate(item.endDate);
     box.append(todayCard("leaves", "Leave", item.employeeName, [range, getLeaveTypeLabel(item.leaveType), leavePartLabel(item.dayPart)].join(" · ")));
   });
   data.attention.corrections.forEach(function (item) {
-    box.append(todayCard("corrections", "Correction", item.employeeName, (item.punchType === "out" ? "Clock out" : "Clock in") + " · " + formatShortDate(item.date) + " " + item.time));
+    box.append(todayCard("leaves", "Correction", item.employeeName, (item.punchType === "out" ? "Clock out" : "Clock in") + " · " + formatShortDate(item.date) + " " + item.time));
   });
   const shown = data.attention.missingClockOuts.length + data.attention.leaves.length + data.attention.corrections.length;
   if (data.counts.review > shown) {
@@ -2534,6 +2428,301 @@ function syncTodayTimer() {
   } else if (!running && todayTimer) {
     window.clearInterval(todayTimer);
     todayTimer = 0;
+  }
+}
+
+const REQUEST_FILTERS = ["pending", "approved", "rejected", "all"];
+const REQUEST_STATUS_LABELS = { pending: "Pending", approved: "Approved", rejected: "Rejected", cancelled: "Cancelled", revoked: "Revoked" };
+
+function requestKey(item) {
+  return item.kind + ":" + item.requestId;
+}
+
+function requestSummary(item) {
+  if (item.kind === "leave") {
+    const range = item.startDate === item.endDate ? adminDate(item.startDate) : adminDate(item.startDate) + " – " + adminDate(item.endDate);
+    return [range, getLeaveTypeLabel(item.leaveType), leavePartLabel(item.dayPart)].join(" · ");
+  }
+  return (item.punchType === "out" ? "Clock out" : "Clock in") + " · " + adminDate(item.date) + " " + (item.time || "—");
+}
+
+function setRequestsFilter(filter) {
+  if (REQUEST_FILTERS.indexOf(filter) < 0 || filter === state.requestsFilter) return;
+  state.requestsFilter = filter;
+  document.querySelectorAll("[data-requests-filter]").forEach(function (chip) {
+    const active = chip.dataset.requestsFilter === filter;
+    chip.classList.toggle("active", active);
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  void loadAdminRequests().catch(function (error) { setAdminResult(error.message || "Could not load requests", true); });
+}
+
+async function loadAdminRequests(append) {
+  const query = ++state.requestsQuery;
+  if (append !== true) { state.requestRows = []; state.requestsCursor = ""; }
+  const more = ui.requestsLoadMore;
+  if (more) more.disabled = true;
+  try {
+    const data = await postToBackend({ action: "adminGetRequests", token: getAdminToken(), status: state.requestsFilter, limit: 50, cursor: state.requestsCursor });
+    if (query !== state.requestsQuery) return;
+    const merged = new Map(state.requestRows.map(function (row) { return [requestKey(row), row]; }));
+    (data.requests || []).forEach(function (row) { merged.set(requestKey(row), row); });
+    state.requestRows = Array.from(merged.values());
+    state.requestsCursor = data.nextCursor || "";
+    if (append !== true) state.missingRows = state.requestsFilter === "pending" ? (data.missingClockOuts || []) : [];
+    if (state.requestsFilter === "pending" && append !== true) setRequestsBadge(data.pendingCount + state.missingRows.length);
+    if (ui.requestsPendingCount) {
+      ui.requestsPendingCount.textContent = String(data.pendingCount || "");
+      ui.requestsPendingCount.hidden = !data.pendingCount;
+    }
+    renderRequests();
+  } finally {
+    if (more && query === state.requestsQuery) more.disabled = false;
+  }
+}
+
+function renderRequests() {
+  const list = ui.requestsList;
+  if (!list) return;
+  list.replaceChildren();
+  if (state.requestsFilter === "pending") state.missingRows.forEach(function (item) { list.append(missingClockOutCard(item)); });
+  state.requestRows.forEach(function (item) { list.append(requestCard(item)); });
+  if (ui.requestsLoadMore) ui.requestsLoadMore.hidden = !state.requestsCursor;
+  renderRequestsEmpty();
+}
+
+function renderRequestsEmpty() {
+  if (!ui.requestsEmpty) return;
+  const empty = !state.requestRows.length && !(state.requestsFilter === "pending" && state.missingRows.length);
+  ui.requestsEmpty.hidden = !empty;
+  ui.requestsEmpty.textContent = empty ? (state.requestsFilter === "pending" ? "Nothing is waiting for you." : "No requests to show.") : "";
+}
+
+function requestStatusBadge(status) {
+  const key = REQUEST_STATUS_LABELS[status] ? status : "unknown";
+  return todayEl("span", "status-badge status-" + key, REQUEST_STATUS_LABELS[status] || status || "Unknown");
+}
+
+function requestButton(label, className, handler) {
+  const button = todayEl("button", className, label);
+  button.type = "button";
+  button.addEventListener("click", handler);
+  return button;
+}
+
+function showRequestError(card, message) {
+  let box = card.querySelector ? card.querySelector(".request-error") : null;
+  if (!box) {
+    box = todayEl("p", "request-error");
+    box.setAttribute("role", "alert");
+    card.append(box);
+  }
+  box.textContent = message || "";
+  box.hidden = !message;
+}
+
+function requestDetailLines(item) {
+  const lines = [];
+  if (item.reason) lines.push(["Reason", item.reason]);
+  if (item.kind === "correction" && item.origin === "admin") lines.push(["Added by", item.reviewedBy || "an administrator"]);
+  if (item.status === "rejected" && item.reviewNote) lines.push(["Rejected: " + (item.reviewedBy || "admin"), item.reviewNote]);
+  if (item.status === "approved" && item.reviewNote && item.reviewNote !== "Admin entry") lines.push(["Note", item.reviewNote]);
+  if (item.status === "cancelled") lines.push(["Cancelled by", [item.cancelledBy, item.cancelledAt ? adminDate(item.cancelledAt, true) : ""].filter(Boolean).join(" · ") || "—"]);
+  if (item.status === "revoked") lines.push(["Revoked", [item.revokedBy, item.revocationReason].filter(Boolean).join(" · ") || "—"]);
+  if (item.replacesRequestId) lines.push(["Replaces", item.replacesRequestId]);
+  return lines;
+}
+
+function requestCard(item) {
+  const card = todayEl("article", "request-card status-" + item.status);
+  card.dataset.kind = item.kind;
+  card.dataset.requestId = item.requestId;
+  const head = todayEl("div", "request-head");
+  head.append(todayEl("span", "request-kind", item.kind === "leave" ? "Leave" : "Correction"), requestStatusBadge(item.status));
+  card.append(head, todayEl("h3", "request-name", item.employeeName || "Unknown employee"), todayEl("p", "request-what", requestSummary(item)));
+  if (item.kind === "leave" && item.durationNeedsVerification && item.status === "pending") {
+    card.append(todayEl("p", "request-warning", "The duration of this leave needs verification before it can be approved."));
+  }
+  requestDetailLines(item).forEach(function (line) {
+    const row = todayEl("p", "request-line");
+    row.append(todayEl("span", "request-line-label", line[0]), todayEl("span", "request-line-text", line[1]));
+    card.append(row);
+  });
+  card.append(todayEl("p", "request-meta", "Submitted " + adminDate(item.submittedAt, true)));
+  const actions = requestActions(card, item);
+  if (actions.children.length) card.append(actions);
+  return card;
+}
+
+function missingClockOutCard(item) {
+  const card = todayEl("article", "request-card status-missing");
+  card.dataset.kind = "missing";
+  const head = todayEl("div", "request-head");
+  head.append(todayEl("span", "request-kind", "Missing clock-out"));
+  card.append(head, todayEl("h3", "request-name", item.employeeName), todayEl("p", "request-what", "Shift started " + formatMoment(Date.parse(item.startedAt))));
+  card.append(todayEl("p", "request-meta", "No clock-out was recorded. Add one so this shift counts toward pay."));
+  const actions = todayEl("div", "request-actions");
+  actions.append(requestButton("Add clock-out", "primary-btn", function () { void openAddPunch({ employeeId: item.employeeId, direction: "out" }); }));
+  card.append(actions);
+  return card;
+}
+
+// Rebuilds a card after a decision, and lets a decided card leave a filtered list once the admin has seen the result.
+function finishRequest(card, item, changes) {
+  Object.assign(item, changes);
+  const fresh = requestCard(item);
+  fresh.classList.add("just-decided");
+  card.replaceWith(fresh);
+  if (state.requestsFilter !== "all" && item.status !== state.requestsFilter) {
+    window.setTimeout(function () {
+      fresh.classList.add("is-leaving");
+      window.setTimeout(function () {
+        fresh.remove();
+        state.requestRows = state.requestRows.filter(function (row) { return row !== item; });
+        renderRequestsEmpty();
+      }, 350);
+    }, 1400);
+  }
+  void refreshRequestsBadge();
+}
+
+function requestNoteForm(card, actions, config) {
+  const form = todayEl("form", "request-note-form");
+  const field = todayEl("textarea", "request-note");
+  field.placeholder = config.placeholder;
+  field.maxLength = 500;
+  field.required = true;
+  field.rows = 3;
+  field.setAttribute("aria-label", config.placeholder);
+  const row = todayEl("div", "request-actions");
+  const send = todayEl("button", "primary-btn", config.submitLabel);
+  send.type = "submit";
+  const cancel = requestButton("Cancel", "ghost-btn", function () { form.remove(); actions.hidden = false; showRequestError(card, ""); });
+  row.append(send, cancel);
+  form.append(field, row);
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    const note = field.value.trim();
+    if (!note) { showRequestError(card, "Add a note first."); return; }
+    send.disabled = true;
+    showRequestError(card, "");
+    Promise.resolve(config.onSubmit(note)).catch(function (error) {
+      showRequestError(card, error.message || "That did not work. Try again.");
+      send.disabled = false;
+    });
+  });
+  return form;
+}
+
+function requestActions(card, item) {
+  const actions = todayEl("div", "request-actions");
+  const run = function (button, work) {
+    return function () {
+      button.disabled = true;
+      showRequestError(card, "");
+      Promise.resolve(work()).catch(function (error) {
+        showRequestError(card, error.message || "That did not work. Try again.");
+        button.disabled = false;
+      });
+    };
+  };
+  const review = function (status, note) {
+    return postToBackend({ action: item.kind === "leave" ? "adminUpdateLeaveStatus" : "adminUpdateCorrection", token: getAdminToken(), requestId: item.requestId, status: status, reviewNote: note || "" })
+      .then(function () { finishRequest(card, item, { status: status, reviewNote: note || "", reviewedBy: "you" }); });
+  };
+  const askForNote = function (placeholder, submitLabel, onSubmit) {
+    actions.hidden = true;
+    card.append(requestNoteForm(card, actions, { placeholder: placeholder, submitLabel: submitLabel, onSubmit: onSubmit }));
+  };
+
+  if (item.status === "pending") {
+    const approve = requestButton(item.kind === "leave" ? "Approve leave" : "Approve correction", "primary-btn", function () {});
+    approve.addEventListener("click", run(approve, function () { return review("approved", ""); }));
+    approve.disabled = item.kind === "leave" && item.durationNeedsVerification === true;
+    actions.append(approve, requestButton("Reject", "ghost-btn", function () {
+      askForNote("Tell " + (item.employeeName || "the employee") + " why this is rejected", "Send rejection", function (note) { return review("rejected", note); });
+    }));
+  }
+  if (item.kind === "leave" && item.status === "approved") {
+    let armed = false, timer = 0;
+    const cancel = requestButton("Cancel leave", "ghost-btn", function () {});
+    cancel.addEventListener("click", function () {
+      if (!armed) {
+        armed = true;
+        cancel.textContent = "Tap again to cancel this leave";
+        timer = window.setTimeout(function () { armed = false; cancel.textContent = "Cancel leave"; }, 4000);
+        return;
+      }
+      window.clearTimeout(timer);
+      run(cancel, function () { return review("cancelled", ""); })();
+    });
+    actions.append(cancel);
+  }
+  if (item.kind === "correction" && item.status === "approved") {
+    actions.append(requestButton("Revoke", "ghost-btn", function () {
+      askForNote("Why is this correction being revoked? Reports will recalculate.", "Revoke correction", function (reason) {
+        const payload = { action: "adminRevokeCorrection", token: getAdminToken(), requestId: item.requestId, reason: reason };
+        return postToBackend(Object.assign(payload, { submissionId: stableSubmissionId(card.dataset, payload) }))
+          .then(function () { finishRequest(card, item, { status: "revoked", revocationReason: reason, revokedBy: "you" }); });
+      });
+    }));
+  }
+  if (item.kind === "correction" && item.status === "revoked") {
+    actions.append(requestButton("Replace", "ghost-btn", function () {
+      void openAddPunch({ employeeId: item.employeeId, direction: item.punchType, dateTime: item.date + "T" + item.time, replacesRequestId: item.requestId });
+    }));
+  }
+  if (item.kind === "leave" && item.hasProof) {
+    actions.append(requestButton("View proof", "ghost-btn", function () { void handleLeaveEvidence(item.requestId); }));
+  }
+  return actions;
+}
+
+async function openAddPunch(prefill) {
+  const dialog = ui.addPunchDialog;
+  if (!dialog) return;
+  const select = document.getElementById("admin-correction-employee");
+  try {
+    const data = await postToBackend({ action: "adminGetEmployees", token: getAdminToken(), status: "all" });
+    select.innerHTML = employeeOptions(data.employees || []);
+  } catch (error) {
+    setAdminResult(error.message || "Could not load employees", true);
+    return;
+  }
+  const fill = prefill || {};
+  select.value = fill.employeeId || "";
+  document.getElementById("admin-correction-time").value = fill.dateTime || "";
+  document.getElementById("admin-correction-direction").value = fill.direction === "out" ? "out" : "in";
+  document.getElementById("admin-correction-replaces").value = fill.replacesRequestId || "";
+  document.getElementById("admin-correction-reason").value = "";
+  if (ui.addPunchError) ui.addPunchError.textContent = "";
+  if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.open = true;
+  document.getElementById(fill.employeeId ? "admin-correction-time" : "admin-correction-employee").focus();
+}
+
+function closeAddPunch() {
+  const dialog = ui.addPunchDialog;
+  if (!dialog) return;
+  if (typeof dialog.close === "function") dialog.close(); else dialog.open = false;
+}
+
+async function submitAddPunch(form) {
+  if (form.dataset.busy) return;
+  form.dataset.busy = "true";
+  const value = document.getElementById("admin-correction-time").value;
+  const payload = { action: "adminAddCorrection", token: getAdminToken(), employeeId: document.getElementById("admin-correction-employee").value, date: value.slice(0, 10), time: value.slice(11, 16), punchType: document.getElementById("admin-correction-direction").value, reason: document.getElementById("admin-correction-reason").value.trim(), replacesRequestId: document.getElementById("admin-correction-replaces").value.trim() };
+  try {
+    await postToBackend(Object.assign(payload, { submissionId: stableSubmissionId(form.dataset, payload) }));
+    form.reset();
+    delete form.dataset.submissionId;
+    delete form.dataset.operation;
+    closeAddPunch();
+    setAdminResult("Punch added", false);
+    if (state.adminView === "today") await loadAdminToday(); else await loadAdminRequests();
+  } catch (error) {
+    if (ui.addPunchError) ui.addPunchError.textContent = error.message || "Could not add punch";
+  } finally {
+    delete form.dataset.busy;
   }
 }
 
@@ -2611,51 +2800,6 @@ async function loadSchedules() {
     remove.onclick=async function(){if(!window.confirm("Delete this schedule group?"))return;try{await postToBackend({action:"adminDeleteScheduleGroup",token:getAdminToken(),groupId:group.groupId});await loadSchedules();}catch(e){setAdminResult(e.message,true);}};
     div.append(label,edit,remove); list.appendChild(div);
   });
-}
-
-async function loadAdminCorrections() {
-  const filter = document.getElementById("correction-status-filter");
-  const data = await postToBackend({action:"adminGetCorrections",token:getAdminToken(),status:filter ? filter.value || "pending" : "pending"});
-  const wrap=document.getElementById("correction-review"); if(!wrap)return; wrap.replaceChildren();
-  const table=document.createElement("table"); table.innerHTML="<thead><tr><th>Employee</th><th>Punch</th><th>Status</th><th>Actions</th></tr></thead>"; const body=table.createTBody();
-  if (!(data.corrections || []).length) { const empty = body.insertRow().insertCell(); empty.colSpan = 4; empty.textContent = "No requests"; }
-  (data.corrections||[]).forEach(function(c) {
-    const row = body.insertRow();
-    adminCell(row,"Employee",undefined,"record-main").innerHTML='<strong class="record-name">'+escapeHtml(c.employeeName)+'</strong>'+recordDetails([["Reason",c.reason],["Source",c.origin],["Submitted",adminDate(c.submittedAt,true)],["Reviewed by",c.reviewedBy],["Reviewed",adminDate(c.reviewedAt,true)],["Review note",c.reviewNote],["Revoked by",c.revokedBy],["Revoked",adminDate(c.revokedAt,true)],["Revocation reason",c.revocationReason || c.revokeReason],["Request ID",c.requestId],["Replaces",c.replacesRequestId]]);
-    adminCell(row,"Punch").innerHTML='<div>'+escapeHtml(adminDate(c.date))+' · '+escapeHtml(c.time || "—")+'<span class="record-subtitle">'+escapeHtml(c.punchType === "out" ? "Clock out" : "Clock in")+'</span></div>';
-    adminCell(row,"Status").innerHTML=statusBadge(c.status);
-    const cell=adminCell(row,"Actions",undefined,"record-actions");
-    if(c.status==="pending") ["approved","rejected"].forEach(function(status) {
-      const btn=document.createElement("button");btn.className=status==="approved"?"primary-btn":"ghost-btn";btn.textContent=status==="approved"?"Approve":"Reject";
-      btn.onclick=async function() {btn.disabled=true;try{await postToBackend({action:"adminUpdateCorrection",token:getAdminToken(),requestId:c.requestId,status:status,reviewNote:""});await loadAdminCorrections();}catch(e){setAdminResult(e.message,true);}finally{btn.disabled=false;}}; cell.appendChild(btn);
-    });
-    if(c.status==="approved") {
-      const btn=document.createElement("button");btn.className="ghost-btn";btn.textContent="Revoke";
-      btn.onclick=async function() {
-        const reason=window.prompt("Reason for revoking this correction. Historical reports will recalculate.");
-        if (!reason || !reason.trim()) return;
-        const payload={action:"adminRevokeCorrection",token:getAdminToken(),requestId:c.requestId,reason:reason.trim()};
-        btn.disabled=true;
-        try {await postToBackend(Object.assign(payload,{submissionId:stableSubmissionId(btn.dataset,payload)}));await loadAdminCorrections();setAdminResult("Correction revoked. Review any newly missing punches.",false);}
-        catch(e){setAdminResult(e.message,true);}finally{btn.disabled=false;}
-      };cell.appendChild(btn);
-    }
-    if(c.status==="revoked") {
-      const replace=document.createElement("button");replace.className="ghost-btn";replace.textContent="Replace";
-      replace.onclick=function() {
-        openAdminEditor("correction-editor");
-        document.getElementById("admin-correction-employee").value=c.employeeId;
-        document.getElementById("admin-correction-time").value=c.date+"T"+c.time;
-        document.getElementById("admin-correction-direction").value=c.punchType;
-        document.getElementById("admin-correction-replaces").value=c.requestId;
-        document.getElementById("admin-correction-reason").value="";
-        document.getElementById("admin-correction-reason").focus();
-      };cell.appendChild(replace);
-    }
-  });wrap.appendChild(table);
-  const employeeData = await postToBackend({action:"adminGetEmployees",token:getAdminToken(),status:"all"});
-  const select=document.getElementById("admin-correction-employee");
-  const current=select.value;select.innerHTML=employeeOptions(employeeData.employees || []);select.value=current;
 }
 
 function stableSubmissionId(storage, payload) {
