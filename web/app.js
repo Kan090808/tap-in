@@ -1,7 +1,24 @@
 const BASE_CONFIG = window.TAPIN_CONFIG || {};
 
+// Two worlds share this page. "prd" talks to the real backend; "demo" runs entirely in this browser with sample data.
+// A build that has no backend at all can only be a demo, so it cannot switch.
+const MODE_STORAGE_KEY = "tapin_mode";
+const DEMO_ONLY = !BASE_CONFIG.GAS_WEB_APP_URL && BASE_CONFIG.DEMO_MODE === true;
+
+function resolveMode() {
+  if (DEMO_ONLY) return "demo";
+  let stored = "";
+  try { stored = localStorage.getItem(MODE_STORAGE_KEY) || ""; } catch (_error) { /* Storage can be unavailable; fall back to the default. */ }
+  if (stored === "demo" || stored === "prd") return stored;
+  return BASE_CONFIG.DEFAULT_MODE === "demo" ? "demo" : "prd";
+}
+
+const MODE = resolveMode();
+// Each mode keeps its own sign-in, so switching never signs anyone out of the other side.
+const SESSION_SUFFIX = MODE === "demo" ? "_demo" : "";
+
 const CONFIG = {
-  DEMO_MODE: BASE_CONFIG.DEMO_MODE === true,
+  DEMO_MODE: MODE === "demo",
   GAS_WEB_APP_URL: BASE_CONFIG.GAS_WEB_APP_URL || "",
   DEFAULT_OFFICE_STATIC_IP: BASE_CONFIG.DEFAULT_OFFICE_STATIC_IP || "203.0.113.10",
   MAX_GPS_ACCURACY_METERS: Number(BASE_CONFIG.MAX_GPS_ACCURACY_METERS || 120),
@@ -9,9 +26,9 @@ const CONFIG = {
   DEMO_MAX_PROOF_BYTES: 512 * 1024,
   STORAGE_KEYS: {
     deviceUUID: "tapin_device_uuid",
-    adminToken: "tapin_admin_token",
-    employeeSession: "tapin_employee_session",
-    portalRole: "tapin_portal_role"
+    adminToken: "tapin_admin_token" + SESSION_SUFFIX,
+    employeeSession: "tapin_employee_session" + SESSION_SUFFIX,
+    portalRole: "tapin_portal_role" + SESSION_SUFFIX
   }
 };
 
@@ -2258,6 +2275,25 @@ function bindEvents() {
   }
 }
 
+function switchMode(mode) {
+  if (DEMO_ONLY || (mode !== "demo" && mode !== "prd") || mode === MODE) return;
+  try { localStorage.setItem(MODE_STORAGE_KEY, mode); } catch (_error) { return; }
+  window.location.reload();
+}
+
+function initModeSwitch() {
+  const bar = document.getElementById("mode-bar");
+  if (!bar) return;
+  bar.hidden = DEMO_ONLY;
+  bar.querySelectorAll("[data-mode]").forEach(function (button) {
+    const active = button.dataset.mode === MODE;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+    button.addEventListener("click", function () { switchMode(button.dataset.mode); });
+  });
+  document.body.dataset.mode = MODE;
+}
+
 function initDemo() {
   const banner = document.getElementById("demo-banner");
   if (banner) banner.hidden = !CONFIG.DEMO_MODE;
@@ -2324,6 +2360,7 @@ async function restoreSessionFromStorage() {
 }
 
 async function bootstrap() {
+  initModeSwitch();
   initDemo();
   document.querySelectorAll("[data-device-id]").forEach(function (element) { element.textContent = getOrCreateDeviceUUID(); });
   if (!CONFIG.DEMO_MODE && !CONFIG.GAS_WEB_APP_URL) {

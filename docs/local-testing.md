@@ -1,6 +1,12 @@
 # 本機展示與開發測試
 
+## PRD 與 Demo 切換
+
+網頁左上角永遠有 **PRD｜Demo** 開關，預設是 PRD（連正式 GAS 後端）。選擇會記在這個瀏覽器（`tapin_mode`），兩邊的登入狀態分開保存，切換不會把另一邊登出。裝置 ID 兩邊共用。`config.js` 裡 `DEMO_MODE: true` 且沒有 `GAS_WEB_APP_URL` 的建置是純展示版，不會出現開關。
+
 ## 顧客展示：純瀏覽器 localStorage
+
+在左上角切到 **Demo**，或使用純展示版建置。
 
 ```sh
 npm ci

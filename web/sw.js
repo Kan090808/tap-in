@@ -1,4 +1,4 @@
-const CACHE_NAME = "tapin-v23";
+const CACHE_NAME = "tapin-v25";
 const ASSETS = [
   "./",
   "./index.html",
@@ -20,31 +20,41 @@ function isExcludedPath(pathname) {
   return EXCLUDED_CACHE_PATHS.some((path) => pathname.endsWith(path));
 }
 
+// Only our own Apps Script web app address may be remembered; any other backend (a local test server, say) stays network-only.
+const GAS_URL_PATTERN = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+
+function publicConfigFrom(config) {
+  if (!config || typeof config !== "object") return null;
+  const url = config.GAS_WEB_APP_URL;
+  const demoOnly = config.DEMO_MODE === true && url === "";
+  if (!demoOnly && !(typeof url === "string" && GAS_URL_PATTERN.test(url))) return null;
+  const result = {
+    GAS_WEB_APP_URL: url,
+    DEFAULT_OFFICE_STATIC_IP: String(config.DEFAULT_OFFICE_STATIC_IP || "203.0.113.10"),
+    MAX_GPS_ACCURACY_METERS: Number(config.MAX_GPS_ACCURACY_METERS) || 120
+  };
+  if (demoOnly) result.DEMO_MODE = true;
+  else result.DEFAULT_MODE = config.DEFAULT_MODE === "demo" ? "demo" : "prd";
+  return result;
+}
+
 async function refreshConfig() {
   const response = await fetch(CONFIG_URL, { cache: "no-store" });
   const cache = await caches.open(CACHE_NAME);
   // Config is executable JavaScript. Parse only our JSON assignment, never evaluate it.
-  // Cache a whitelist of public demo values, not arbitrary live configuration/secrets.
-  let demoConfig = null;
+  // Cache a whitelist of public values, not arbitrary live configuration/secrets.
+  let publicConfig = null;
   if (response.ok) {
     try {
       const text = await response.clone().text();
       const match = text.match(/^\s*window\.TAPIN_CONFIG\s*=\s*(\{[\s\S]*\})\s*;?\s*$/);
-      const config = match ? JSON.parse(match[1]) : null;
-      if (config && config.DEMO_MODE === true && config.GAS_WEB_APP_URL === "") {
-        demoConfig = {
-          DEMO_MODE: true,
-          GAS_WEB_APP_URL: "",
-          DEFAULT_OFFICE_STATIC_IP: String(config.DEFAULT_OFFICE_STATIC_IP || "203.0.113.10"),
-          MAX_GPS_ACCURACY_METERS: Number(config.MAX_GPS_ACCURACY_METERS) || 120
-        };
-      }
+      publicConfig = publicConfigFrom(match ? JSON.parse(match[1]) : null);
     } catch (_error) {
-      // A live/custom config is network-only, including configs that are not JSON.
+      // A custom config is network-only, including configs that are not JSON.
     }
   }
-  if (demoConfig) {
-    await cache.put(CONFIG_URL, new Response("window.TAPIN_CONFIG = " + JSON.stringify(demoConfig) + ";\n", {
+  if (publicConfig) {
+    await cache.put(CONFIG_URL, new Response("window.TAPIN_CONFIG = " + JSON.stringify(publicConfig) + ";\n", {
       headers: { "Content-Type": "application/javascript; charset=utf-8" }
     }));
   } else {

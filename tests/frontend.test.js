@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 
-function app() {
+function app(options = {}) {
   const elements = new Map();
   function element() {
     const item={value:'', textContent:'', innerHTML:'', disabled:false, hidden:false, dataset:{},children:[],classList:{toggle(){},add(){},remove(){},contains(){return false}},listeners:{},
@@ -13,10 +13,11 @@ function app() {
       addEventListener(name,fn){this.listeners[name]=fn;},setAttribute(name,value){this[name]=value;},removeAttribute(name){delete this[name];},focus(){},reset(){},replaceWith(other){this.replacedBy=other;},remove(){this.removed=true;},querySelector(){return null;}};
     return item;
   }
-  const storage = new Map();
+  const storage = options.storage || new Map();
+  for (const [key, value] of Object.entries(options.local || {})) storage.set(key, value);
   const selectorResults = {};
   const context = vm.createContext({console, URL, Date, Number, JSON, Math, setTimeout,clearTimeout, AbortController,
-    window:{location:new URL('https://tapin.test/'),history:{replaceState(){}},TAPIN_CONFIG:{GAS_WEB_APP_URL:'https://gas.test/'},crypto:{randomUUID:()=> 'uuid'},requestAnimationFrame(){return 0;},setInterval(){return 1;},clearInterval(){},scrollTo(){},setTimeout(){return 1;},clearTimeout(){}},
+    window:{location:new URL('https://tapin.test/'),history:{replaceState(){}},TAPIN_CONFIG:options.config||{GAS_WEB_APP_URL:'https://gas.test/'},crypto:{randomUUID:()=> 'uuid'},requestAnimationFrame(){return 0;},setInterval(){return 1;},clearInterval(){},scrollTo(){},setTimeout(){return 1;},clearTimeout(){}},
     document:{body:{dataset:{}},createElement:element,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},querySelector(){return null;},querySelectorAll(selector){return selectorResults[selector]||[];}},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}, sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},navigator:{userAgent:'test'}});
   vm.runInContext(fs.readFileSync('web/app.js','utf8').replace(/^bootstrap\(\);$/m,''),context);
@@ -1142,4 +1143,164 @@ test('the admin sign-in offers a way back to the employee clock-in screen', () =
   assert.match(login, /<a id="employee-link" href="\.\/index\.html">Employee\? Go to your clock-in screen<\/a>/);
   assert.equal((login.match(/<a /g) || []).length, 1, 'one quiet link, not a role switcher');
   assert.equal(/role=admin/.test(login), false, 'the way back must not carry the admin role');
+});
+
+test('the page may reach the public IP lookup and Apps Script, and nothing else outside its own origin', () => {
+  const html = fs.readFileSync('web/index.html', 'utf8');
+  const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/)[1];
+  const connect = policy.split(';').map(part => part.trim()).find(part => part.startsWith('connect-src')).split(/\s+/).slice(1);
+  // The demo once narrowed this to 'self' alone, which silently broke every real punch and every Apps Script call.
+  assert.deepEqual(connect.sort(), ["'self'", 'https://api.ipify.org', 'https://api64.ipify.org', 'https://script.google.com', 'https://script.googleusercontent.com'].sort());
+  assert.equal(/\*|http:\/\//.test(connect.join(' ')), false, 'no wildcards and no plain-http hosts');
+  const source = fs.readFileSync('web/app.js', 'utf8');
+  for (const endpoint of source.match(/https:\/\/api6?4?\.ipify\.org/g)) assert.ok(connect.includes(endpoint), endpoint + ' must be allowed by the policy');
+});
+
+
+// ---------- PRD / Demo ----------
+const DEMO_ONLY_CONFIG = { DEMO_MODE: true, GAS_WEB_APP_URL: '' };
+
+test('with a backend configured the page starts on PRD and keeps the original sign-in keys', () => {
+  const a = app();
+  assert.equal(a.run('MODE'), 'prd');
+  assert.equal(a.run('CONFIG.DEMO_MODE'), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.run('CONFIG.STORAGE_KEYS'))), { deviceUUID: 'tapin_device_uuid', adminToken: 'tapin_admin_token', employeeSession: 'tapin_employee_session', portalRole: 'tapin_portal_role' });
+});
+
+test('the default mode can be set in the config and the visitor\'s own choice wins over it', () => {
+  assert.equal(app({ config: { GAS_WEB_APP_URL: 'https://gas.test/', DEFAULT_MODE: 'demo' } }).run('MODE'), 'demo');
+  assert.equal(app({ config: { GAS_WEB_APP_URL: 'https://gas.test/', DEFAULT_MODE: 'demo' }, local: { tapin_mode: 'prd' } }).run('MODE'), 'prd');
+  assert.equal(app({ local: { tapin_mode: 'demo' } }).run('MODE'), 'demo');
+  assert.equal(app({ local: { tapin_mode: 'nonsense' } }).run('MODE'), 'prd', 'an unknown stored value falls back to the default');
+});
+
+test('demo mode runs in the browser and keeps its own sign-in keys', () => {
+  const a = app({ local: { tapin_mode: 'demo' } });
+  assert.equal(a.run('CONFIG.DEMO_MODE'), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.run('CONFIG.STORAGE_KEYS'))), { deviceUUID: 'tapin_device_uuid', adminToken: 'tapin_admin_token_demo', employeeSession: 'tapin_employee_session_demo', portalRole: 'tapin_portal_role_demo' });
+});
+
+test('a build with no backend can only be a demo, whatever was stored', () => {
+  const a = app({ config: DEMO_ONLY_CONFIG, local: { tapin_mode: 'prd' } });
+  assert.equal(a.run('MODE'), 'demo');
+  assert.equal(a.run('DEMO_ONLY'), true);
+});
+
+test('signing in on one side does not sign anyone in or out on the other', () => {
+  const storage = new Map();
+  const prd = app({ storage });
+  const demo = app({ storage, local: { tapin_mode: 'demo' } });
+  prd.run('setEmployeeSession({deviceUUID:"uuid",token:"prd-token"});setAdminToken("prd-admin");setStoredPortalRole("admin")');
+  demo.run('setEmployeeSession({deviceUUID:"uuid",token:"demo-token"})');
+  assert.equal(prd.run('getEmployeeSession().token'), 'prd-token');
+  assert.equal(demo.run('getEmployeeSession().token'), 'demo-token');
+  assert.equal(demo.run('getAdminToken()'), '', 'the admin token from PRD is invisible in the demo');
+  assert.equal(demo.run('getStoredPortalRole()'), '');
+  demo.run('clearEmployeeSession()');
+  assert.equal(demo.run('getEmployeeSession()'), null);
+  assert.equal(prd.run('getEmployeeSession().token'), 'prd-token', 'signing out of the demo leaves PRD signed in');
+  assert.equal(prd.run('getAdminToken()'), 'prd-admin');
+});
+
+test('both sides share the device id, since it is this phone either way', () => {
+  const storage = new Map();
+  const prd = app({ storage });
+  const demo = app({ storage, local: { tapin_mode: 'demo' } });
+  assert.equal(prd.run('getOrCreateDeviceUUID()'), demo.run('getOrCreateDeviceUUID()'));
+});
+
+test('switching environment remembers the choice and reloads, and does nothing when already there', () => {
+  const a = app();
+  let reloads = 0;
+  a.context.window.location.reload = () => { reloads += 1; };
+  a.run('switchMode("prd")');
+  a.run('switchMode("bogus")');
+  assert.equal(reloads, 0);
+  a.run('switchMode("demo")');
+  assert.equal(reloads, 1);
+  assert.equal(a.context.localStorage.getItem('tapin_mode'), 'demo');
+});
+
+test('a demo-only build cannot switch', () => {
+  const a = app({ config: DEMO_ONLY_CONFIG });
+  let reloads = 0;
+  a.context.window.location.reload = () => { reloads += 1; };
+  a.run('switchMode("prd")');
+  assert.equal(reloads, 0);
+  assert.equal(a.context.localStorage.getItem('tapin_mode'), undefined);
+});
+
+test('the environment switch shows where you are, acts on a tap, and hides when there is nothing to switch to', () => {
+  const a = app({ local: { tapin_mode: 'demo' } });
+  const buttons = ['prd', 'demo'].map(mode => { const button = a.context.document.createElement('button'); button.dataset.mode = mode; return button; });
+  const bar = a.context.document.getElementById('mode-bar');
+  bar.querySelectorAll = () => buttons;
+  let reloads = 0;
+  a.context.window.location.reload = () => { reloads += 1; };
+  a.run('initModeSwitch()');
+  assert.deepEqual(buttons.map(button => button['aria-pressed']), ['false', 'true']);
+  assert.equal(bar.hidden, false);
+  assert.equal(a.context.document.body.dataset.mode, 'demo');
+  click(buttons[1]);
+  assert.equal(reloads, 0, 'tapping where you already are does nothing');
+  click(buttons[0]);
+  assert.equal(a.context.localStorage.getItem('tapin_mode'), 'prd');
+  assert.equal(reloads, 1);
+  const only = app({ config: DEMO_ONLY_CONFIG });
+  const onlyBar = only.context.document.getElementById('mode-bar');
+  onlyBar.querySelectorAll = () => [];
+  only.run('initModeSwitch()');
+  assert.equal(onlyBar.hidden, true);
+});
+
+test('the page ships on PRD with the production Apps Script address', () => {
+  const config = fs.readFileSync('web/config.js', 'utf8');
+  const parsed = JSON.parse(config.match(/window\.TAPIN_CONFIG\s*=\s*(\{[\s\S]*\})\s*;/)[1]);
+  assert.equal(parsed.DEFAULT_MODE, 'prd');
+  assert.match(parsed.GAS_WEB_APP_URL, /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/);
+  assert.equal('DEMO_MODE' in parsed, false, 'the old always-demo flag must not come back');
+  const html = fs.readFileSync('web/index.html', 'utf8');
+  assert.ok(html.indexOf('id="mode-bar"') > html.indexOf('id="portal-app"') && html.indexOf('id="mode-bar"') < html.indexOf('id="demo-banner"'), 'the switch is the first thing in the page');
+});
+
+function serviceWorker() {
+  const calls = { put: [], deleted: [] };
+  const cache = { put: async (url, response) => { calls.put.push([url, await response.text()]); }, delete: async url => { calls.deleted.push(url); }, addAll: async () => {}, match: async () => undefined };
+  const context = vm.createContext({
+    URL, JSON, Promise, console,
+    self: { location: { href: 'https://tapin.test/sw.js' }, addEventListener() {}, skipWaiting() {}, clients: { claim() {} } },
+    caches: { open: async () => cache, keys: async () => [], delete: async () => true },
+    Response: class { constructor(body) { this.body = body; } async text() { return this.body; } },
+  });
+  vm.runInContext(fs.readFileSync('web/sw.js', 'utf8'), context);
+  return { context, calls, load: text => { context.fetch = async () => ({ ok: true, clone() { return { text: async () => text }; } }); return vm.runInContext('refreshConfig()', context); } };
+}
+
+const GAS = 'https://script.google.com/macros/s/AKfycbTest_123-abc/exec';
+
+test('the service worker remembers only a real Apps Script address and the public settings', async () => {
+  const sw = serviceWorker();
+  await sw.load('window.TAPIN_CONFIG = ' + JSON.stringify({ DEFAULT_MODE: 'prd', GAS_WEB_APP_URL: GAS, DEFAULT_OFFICE_STATIC_IP: '1.2.3.4', MAX_GPS_ACCURACY_METERS: 90, SECRET: 'must-not-be-cached' }) + ';');
+  assert.equal(sw.calls.put.length, 1);
+  const remembered = JSON.parse(sw.calls.put[0][1].replace(/^window\.TAPIN_CONFIG = /, '').replace(/;\s*$/, ''));
+  assert.deepEqual(remembered, { GAS_WEB_APP_URL: GAS, DEFAULT_OFFICE_STATIC_IP: '1.2.3.4', MAX_GPS_ACCURACY_METERS: 90, DEFAULT_MODE: 'prd' });
+});
+
+test('the service worker keeps a demo-only config working offline', async () => {
+  const sw = serviceWorker();
+  await sw.load('window.TAPIN_CONFIG = {"DEMO_MODE":true,"GAS_WEB_APP_URL":""};');
+  assert.equal(sw.calls.put.length, 1);
+  assert.match(sw.calls.put[0][1], /"DEMO_MODE":true/);
+});
+
+test('the service worker never remembers a backend that is not the real Apps Script', async () => {
+  for (const url of ['http://localhost:8081/api', 'https://script.google.com.evil.test/macros/s/x/exec', 'https://script.google.com/macros/s/x/exec/../../evil', 'https://example.com/exec']) {
+    const sw = serviceWorker();
+    await sw.load('window.TAPIN_CONFIG = ' + JSON.stringify({ GAS_WEB_APP_URL: url }) + ';');
+    assert.equal(sw.calls.put.length, 0, url);
+    assert.equal(sw.calls.deleted.length, 1, url);
+  }
+  const broken = serviceWorker();
+  await broken.load('this is not a config');
+  assert.equal(broken.calls.put.length, 0);
 });

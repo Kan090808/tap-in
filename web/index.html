@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.ipify.org https://api64.ipify.org https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="theme-color" content="#16816a" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -22,6 +22,12 @@
   </head>
   <body data-entry-role="employee" data-view="employee" data-stage="loading">
     <main id="portal-app" class="app portal-app">
+      <div id="mode-bar" class="mode-bar">
+        <div class="mode-switch" role="group" aria-label="Environment">
+          <button type="button" class="mode-option active" data-mode="prd" aria-pressed="true">PRD</button>
+          <button type="button" class="mode-option" data-mode="demo" aria-pressed="false">Demo</button>
+        </div>
+      </div>
       <details id="demo-banner" class="demo-banner" hidden>
         <summary id="demo-title">Demo · data stays in this browser</summary>
         <div class="demo-body">

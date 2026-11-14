@@ -96,11 +96,16 @@ All frontend configuration lives in `web/config.js`:
 
 ```javascript
 window.TAPIN_CONFIG = {
+  DEFAULT_MODE: "prd",
   GAS_WEB_APP_URL: "https://script.google.com/...",
   DEFAULT_OFFICE_STATIC_IP: "203.0.113.10",
   MAX_GPS_ACCURACY_METERS: 120
 };
 ```
+
+The page has two modes, switched from the top-left of every screen: **PRD** talks to the real backend (the default), **Demo** runs entirely in the browser with sample data. The choice is remembered per browser (`tapin_mode`) and each mode keeps its own sign-in, so switching never signs anyone out of the other side. A config with `DEMO_MODE: true` and an empty `GAS_WEB_APP_URL` is a demo-only build and shows no switch.
+
+`connect-src` in the page's Content-Security-Policy must keep allowing `api.ipify.org`, `api64.ipify.org` and `script.google.com` / `script.googleusercontent.com`, or every real punch fails; a test guards this.
 
 ## Coding Conventions
 
