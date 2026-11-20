@@ -54,7 +54,7 @@ function validateTermDate_(value, salary, request, initialEmployment) {
 
 function termReason_(request) {
   const reason = normalizeText_(request.reason || request.termsReason);
-  if (!reason || reason.charAt(0) === '=') throw new Error('A reason is required for employment term changes');
+  if (reason.charAt(0) === '=') throw new Error("Invalid reason");
   return reason;
 }
 

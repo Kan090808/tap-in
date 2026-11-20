@@ -89,3 +89,28 @@ test('employee login guards stay separate across a large workforce and from admi
   assert.doesNotThrow(() => gas.context.checkEmployeeLoginAllowed_('other-employee'));
   assert.equal(gas.properties.TAPIN_ADMIN_LOGIN_GUARD_JSON, before);
 });
+
+test('only an admin can reset an employee password without changing the device binding', () => {
+  const gas = fixture();
+  const employeeId = gas.admin({ action: 'adminGetEmployees' }).employees[0].employeeId;
+  const reset = { action: 'adminResetEmployeePassword', employeeId };
+  const device = { deviceUUID: 'device-a' };
+  assert.equal(setup(gas).ok, true);
+  const session = login(gas);
+  assert.equal(session.ok, true);
+  assert.equal(gas.post({ ...reset, employeeToken: session.token }).ok, false);
+  for (let attempt = 0; attempt < 5; attempt++) assert.equal(login(gas, 'incorrect-password').ok, false);
+  assert.match(login(gas).message, /too many/i);
+
+  const result = gas.admin(reset);
+  assert.equal(result.ok, true, result.message);
+  assert.deepEqual(Object.keys(result).sort(), ['message', 'ok']);
+  const state = gas.post({ action: 'employeeResolveSession', ...device, employeeToken: session.token });
+  assert.equal(state.isRegistered, true);
+  assert.equal(state.isAuthenticated, false);
+  assert.equal(state.requiresPasswordSetup, true);
+  assert.equal(gas.post({ action: 'employeeGetLeaveRequests', ...device, employeeToken: session.token }).ok, false);
+  assert.equal(gas.post({ action: 'employeeSetupPassword', ...device, password: 'new-password', confirmPassword: 'new-password' }).ok, true);
+  assert.equal(login(gas).ok, false);
+  assert.equal(login(gas, 'new-password').ok, true);
+});

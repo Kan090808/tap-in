@@ -32,10 +32,10 @@ const CONFIG = {
   }
 };
 
-const OPEN_SHIFT_MAX_MS = 16 * 60 * 60 * 1000;
-const EMPLOYEE_MODES = ["punch", "leave", "calendar", "correction"];
-const SUBPAGE_TITLES = { leave: "Leave", calendar: "Calendar", correction: "Correction" };
-const EMPLOYEE_SESSION_ACTIONS = ["punch", "submitLeave", "employeeGetCalendar", "employeeGetLeaveRequests", "employeeCancelLeave", "employeeSubmitCorrection", "employeeGetCorrections", "employeeLogout"];
+const OPEN_SHIFT_MAX_MS = 24 * 60 * 60 * 1000;
+const EMPLOYEE_MODES = ["punch", "leave", "calendar", "correction", "payslip"];
+const SUBPAGE_TITLES = { leave: "Leave", calendar: "Calendar", correction: "Correction", payslip: "Payslip" };
+const EMPLOYEE_SESSION_ACTIONS = ["punch", "submitLeave", "employeeGetCalendar", "employeeGetLeaveRequests", "employeeCancelLeave", "employeeSubmitCorrection", "employeeGetCorrections", "employeeGetPayslip", "employeeLogout"];
 const ADMIN_VIEWS = ["today", "employees", "config", "logs", "leaves", "calendar", "schedules", "corrections", "payroll", "more", "person", "schedule-edit"];
 // Pages that need a record in memory cannot be deep-linked; reloading one lands on its list.
 const ADMIN_RECORD_VIEWS = { person: "employees", "schedule-edit": "employees" };
@@ -163,7 +163,6 @@ const ui = {
   maxGpsInput: document.getElementById("max-gps-input"),
   leaveSheetNameInput: document.getElementById("leave-sheet-name-input"),
   reloadLogsBtn: document.getElementById("reload-logs-btn"),
-  limitSelect: document.getElementById("limit-select"),
   adminCalPrev: document.getElementById("admin-cal-prev"),
   adminCalNext: document.getElementById("admin-cal-next"),
   adminCalYearSel: document.getElementById("admin-cal-year"),
@@ -186,6 +185,9 @@ Object.assign(ui, {
   personFields: document.getElementById("person-fields"),
   personError: document.getElementById("person-error"),
   personHistory: document.getElementById("person-history"),
+  personPassword: document.getElementById("person-password"),
+  personPasswordResult: document.getElementById("person-password-result"),
+  resetEmployeePasswordBtn: document.getElementById("reset-employee-password-btn"),
   personArchive: document.getElementById("person-archive"),
   archivePersonBtn: document.getElementById("archive-person-btn"),
   addScheduleBtn: document.getElementById("add-schedule-btn"),
@@ -815,6 +817,8 @@ function renderEmployeeShell() {
     ui.calendarArea.hidden = mode !== "calendar";
   }
   if (ui.correctionArea) ui.correctionArea.hidden = mode !== "correction";
+  const payslipArea = document.getElementById("payslip-area");
+  if (payslipArea) payslipArea.hidden = mode !== "payslip";
   if (ui.subpageTitle && !home) ui.subpageTitle.textContent = SUBPAGE_TITLES[mode];
 
   if (home) {
@@ -832,6 +836,8 @@ function renderEmployeeShell() {
   } else if (mode === "correction") {
     setEmployeeStatus("Request a correction for a missing or wrong punch");
     void loadEmployeeCorrections();
+  } else if (mode === "payslip") {
+    void loadEmployeePayslip();
   }
 }
 
@@ -1278,14 +1284,12 @@ async function handlePunch() {
 
     if (CONFIG.DEMO_MODE) await fetchPublicConfig();
     setPunchNote(CONFIG.DEMO_MODE ? "Using simulated office IP and GPS..." : "Checking your location...");
-    const locationProof = await Promise.any([
-      getPublicIP().then(function (ip) { return { ip: ip, position: null }; }),
-      getCurrentPosition().then(function (position) { return { ip: "", position: position }; })
-    ]).catch(function () {
-      throw new Error("Could not get your location or public IP address. No punch was submitted.");
-    });
-    const ip = locationProof.ip;
-    const position = locationProof.position;
+    const position = await getCurrentPosition().then(function (result) {
+      const coords = result && result.coords;
+      return coords && Number.isFinite(coords.latitude) && Math.abs(coords.latitude) <= 90 &&
+        Number.isFinite(coords.longitude) && Math.abs(coords.longitude) <= 180 ? result : null;
+    }, function () { return null; });
+    const ip = position ? "" : await getPublicIP();
     let latitude = "";
     let longitude = "";
     let accuracy = "";
@@ -1367,10 +1371,6 @@ async function handleLeaveSubmit() {
   }
   if (endDate < startDate) {
     setEmployeeResult("End date cannot be before start date", true);
-    return;
-  }
-  if (!reason) {
-    setEmployeeResult("Enter a reason for leave", true);
     return;
   }
   if (leaveType === "sick" && !(ui.leaveProof && ui.leaveProof.files.length)) {
@@ -1644,7 +1644,6 @@ function termsChangeFields(salaryChanged, scheduleChanged, group) {
   const reason = document.getElementById(group ? "schedule-terms-reason" : "employee-terms-reason").value.trim();
   const salaryEffectiveDate = document.getElementById("employee-salary-effective").value + "-01";
   const scheduleEffectiveDate = document.getElementById(group ? "schedule-effective" : "employee-schedule-effective").value;
-  if ((salaryChanged || scheduleChanged) && !reason) throw new Error("Enter a reason for the salary or schedule change");
   const initialCurrentMonth = !ui.employeeIdInput.value && salaryEffectiveDate.slice(0, 7) === today.slice(0, 7);
   const backdated = (salaryChanged && !initialCurrentMonth && salaryEffectiveDate < today) || (scheduleChanged && scheduleEffectiveDate < today);
   if (backdated && !window.confirm("This backdated correction will recalculate historical reports. Continue?")) throw new Error("Backdated change cancelled");
@@ -1726,9 +1725,33 @@ function openPerson(employeeId) {
   if (ui.personFields) ui.personFields.disabled = archived;
   if (ui.personHistory) ui.personHistory.hidden = !employee;
   if (ui.personArchive) ui.personArchive.hidden = !employee || archived;
+  if (ui.personPassword) ui.personPassword.hidden = !employee || archived;
+  if (ui.personPasswordResult) ui.personPasswordResult.textContent = "";
   navigateAdmin("person");
   if (employee) void loadEmploymentTerms(employee.employeeId);
   else if (ui.employeeNameInput) ui.employeeNameInput.focus();
+}
+
+async function resetEmployeePassword() {
+  const button = ui.resetEmployeePasswordBtn;
+  const result = ui.personPasswordResult;
+  const employee = employees.find(function (item) { return item.employeeId === ui.employeeIdInput.value; });
+  if (!employee || employee.status === "archived" || button.disabled) return;
+  if (!window.confirm("Reset the password for " + employee.name + "? They will be signed out and must set a new password.")) return;
+
+  const token = getAdminToken();
+  button.disabled = true;
+  result.textContent = "";
+  try {
+    const response = await postToBackend({ action: "adminResetEmployeePassword", token: token, employeeId: employee.employeeId });
+    if (getAdminToken() === token && ui.employeeIdInput.value === employee.employeeId) result.textContent = response.message;
+  } catch (error) {
+    if (getAdminToken() === token && ui.employeeIdInput.value === employee.employeeId) {
+      result.textContent = error.message || "Could not reset the employee password.";
+    }
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function archivePerson() {
@@ -1834,13 +1857,51 @@ function mapLinkNode(latitude, longitude) {
   return link;
 }
 
+let attendanceLoad = 0;
 async function loadLogs() {
-  const data = await postToBackend({
-    action: "adminGetLogs",
-    token: getAdminToken(),
-    limit: Number(ui.limitSelect ? ui.limitSelect.value || "50" : "50")
-  });
+  const sequence = ++attendanceLoad;
+  const monthField = document.getElementById("attendance-month");
+  const employeeField = document.getElementById("attendance-employee");
+  if (!monthField.value) monthField.value = localToday().slice(0, 7);
+  const period = monthField.value;
+  const employeeId = employeeField.value;
+  const [year, month] = period.split("-").map(Number);
+  const token = getAdminToken();
+  const [data, people] = await Promise.all([
+    postToBackend({ action: "adminGetLogs", token: token, year: year, month: month, employeeId: employeeId }),
+    postToBackend({ action: "adminGetEmployees", token: token, status: "all" })
+  ]);
+  if (sequence !== attendanceLoad || getAdminToken() !== token) return;
+  employeeField.innerHTML = employeeOptions(people.employees || [], "All employees");
+  employeeField.value = employeeId;
   renderLogs(data.logs || []);
+}
+
+let payslipLoad = 0;
+async function loadEmployeePayslip() {
+  const sequence = ++payslipLoad;
+  const input = document.getElementById("payslip-month");
+  const box = document.getElementById("payslip-summary");
+  if (!input.value) input.value = localToday().slice(0, 7);
+  const [year, month] = input.value.split("-").map(Number);
+  box.replaceChildren(todayEl("p", "requests-empty", "Loading payslip..."));
+  setEmployeeStatus("");
+  try {
+    const data = await postToBackend({ action: "employeeGetPayslip", deviceUUID: getOrCreateDeviceUUID(), year: year, month: month });
+    if (sequence !== payslipLoad || state.sessionRole !== "employee" || state.employeeMode !== "payslip") return;
+    const slip = data.payslip;
+    if (!slip) {
+      box.replaceChildren(todayEl("p", "requests-empty", "No payslip has been published for this month."));
+      return;
+    }
+    box.replaceChildren(todayEl("h3", "payroll-who", slip.employeeName), todayEl("p", "payroll-net-label", "Net pay"),
+      todayEl("p", "payroll-net", payrollMoney(slip.summary.netPay)), payrollBreakdown(slip.summary),
+      todayEl("p", "payroll-stats", "Published " + adminDate(slip.publishedAt, true)));
+  } catch (error) {
+    if (sequence === payslipLoad && state.sessionRole === "employee" && state.employeeMode === "payslip") {
+      box.replaceChildren(todayEl("p", "result error", error.message || "Could not load payslip."));
+    }
+  }
 }
 
 function getLeaveTypeLabel(value) {
@@ -2025,6 +2086,7 @@ function bindEvents() {
     ui.adminCalWrap.addEventListener("click", openDay);
     ui.adminCalWrap.addEventListener("keydown", function (event) { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openDay(event); } });
   }
+  if (ui.resetEmployeePasswordBtn) ui.resetEmployeePasswordBtn.addEventListener("click", function () { void resetEmployeePassword(); });
   if (ui.archivePersonBtn) ui.archivePersonBtn.addEventListener("click", function () { void archivePerson(); });
   const adminCorrectionForm=document.getElementById("admin-correction-form");
   if(adminCorrectionForm) adminCorrectionForm.addEventListener("submit", function(event) { event.preventDefault(); void submitAddPunch(adminCorrectionForm); });
@@ -2219,20 +2281,14 @@ function bindEvents() {
     });
   }
 
-  if (ui.limitSelect) {
-    ui.limitSelect.addEventListener("change", async function () {
-      try {
-        setAdminStatus("Loading attendance logs...");
-        await loadLogs();
-        setAdminStatus("Attendance logs updated");
-        setAdminResult("", false);
-      } catch (error) {
-        setAdminStatus("Could not load");
-        setAdminResult(error.message || "Unknown error", true);
-      }
+  ["attendance-month", "attendance-employee"].forEach(function (id) {
+    const field = document.getElementById(id);
+    if (field) field.addEventListener("change", function () {
+      loadLogs().catch(function (error) { setAdminResult(error.message || "Could not load attendance.", true); });
     });
-  }
-
+  });
+  const payslipMonth = document.getElementById("payslip-month");
+  if (payslipMonth) payslipMonth.addEventListener("change", function () { void loadEmployeePayslip(); });
   if (ui.adminCalPrev) {
     ui.adminCalPrev.addEventListener("click", async function () {
       adminCalMonth -= 1;
@@ -2726,7 +2782,6 @@ function requestNoteForm(card, actions, config) {
   const field = todayEl("textarea", "request-note");
   field.placeholder = config.placeholder;
   field.maxLength = 500;
-  field.required = true;
   field.rows = 3;
   field.setAttribute("aria-label", config.placeholder);
   const row = todayEl("div", "request-actions");
@@ -2738,7 +2793,6 @@ function requestNoteForm(card, actions, config) {
   form.addEventListener("submit", function (event) {
     event.preventDefault();
     const note = field.value.trim();
-    if (!note) { showRequestError(card, "Add a note first."); return; }
     send.disabled = true;
     showRequestError(card, "");
     Promise.resolve(config.onSubmit(note)).catch(function (error) {
@@ -2775,7 +2829,7 @@ function requestActions(card, item) {
     approve.addEventListener("click", run(approve, function () { return review("approved", ""); }));
     approve.disabled = item.kind === "leave" && item.durationNeedsVerification === true;
     actions.append(approve, requestButton("Reject", "ghost-btn", function () {
-      askForNote("Tell " + (item.employeeName || "the employee") + " why this is rejected", "Send rejection", function (note) { return review("rejected", note); });
+      askForNote("Reason for rejection (optional)", "Send rejection", function (note) { return review("rejected", note); });
     }));
   }
   if (item.kind === "leave" && item.status === "approved") {
@@ -2795,7 +2849,7 @@ function requestActions(card, item) {
   }
   if (item.kind === "correction" && item.status === "approved") {
     actions.append(requestButton("Revoke", "ghost-btn", function () {
-      askForNote("Why is this correction being revoked? Reports will recalculate.", "Revoke correction", function (reason) {
+      askForNote("Reason for revocation (optional)", "Revoke correction", function (reason) {
         const payload = { action: "adminRevokeCorrection", token: getAdminToken(), requestId: item.requestId, reason: reason };
         return postToBackend(Object.assign(payload, { submissionId: stableSubmissionId(card.dataset, payload) }))
           .then(function () { finishRequest(card, item, { status: "revoked", revocationReason: reason, revokedBy: "you" }); });
@@ -3019,8 +3073,8 @@ function stableSubmissionId(storage, payload) {
   return storage.submissionId;
 }
 
-function employeeOptions(list) {
-  return '<option value="">Select employee</option>'+list.map(function(e) {return '<option value="'+escapeHtml(e.employeeId)+'">'+escapeHtml(e.name)+(e.status==="archived"?' (Archived)':'')+'</option>';}).join("");
+function employeeOptions(list, placeholder = "Select employee") {
+  return '<option value="">'+escapeHtml(placeholder)+'</option>'+list.map(function(e) {return '<option value="'+escapeHtml(e.employeeId)+'">'+escapeHtml(e.name)+(e.status==="archived"?' (Archived)':'')+'</option>';}).join("");
 }
 
 function auditValue(value) {
@@ -3072,7 +3126,6 @@ async function saveHistoricalTerms() {
     const amount=document.getElementById("historical-terms-salary").value;
     const groupId=document.getElementById("historical-terms-schedule").value;
     const reason=document.getElementById("historical-terms-reason").value.trim();
-    if(!reason)throw new Error("Enter a reason for the historical correction");
     if(amount===""&&!groupId)throw new Error("Enter a salary or select a schedule to correct");
     const salaryMonth=document.getElementById("historical-terms-month").value;
     const scheduleDate=document.getElementById("historical-terms-date").value;
@@ -3122,7 +3175,6 @@ async function savePayrollAdjustment() {
   const reason=document.getElementById("payroll-adjustment-reason").value.trim();
   const values={workHours:document.getElementById("payroll-adjustment-hours").value,absenceDays:document.getElementById("payroll-adjustment-absence").value,payAmount:document.getElementById("payroll-adjustment-pay").value};
   const error=document.getElementById("payroll-adjustment-error");
-  if(!reason){error.textContent="Add a reason";return;}
   if(Object.values(values).every(function(value){return value==="";})){error.textContent="Enter an adjustment";return;}
   const payload={action:"adminSaveMonthlyAdjustment",token:getAdminToken(),employeeId:dialog.dataset.employeeId,year:Number(dialog.dataset.year),month:Number(dialog.dataset.month),date:dialog.dataset.date,reason:reason};
   Object.keys(values).forEach(function(key){if(values[key]!=="")payload[key]=Number(values[key]);});
@@ -3147,8 +3199,10 @@ function payrollDayStatus(day, today) {
   if (warnings.length) return { label: "Needs review", tone: "warn" };
   if (Number(day.absenceDays) >= 1) return { label: "Absent", tone: "bad" };
   if (Number(day.absenceDays) > 0) return { label: "Half day absent", tone: "warn" };
-  if (Number(day.leaveHours) > 0) return { label: "Leave", tone: "info" };
+  if (day.overtime && day.overtime.status === "pending") return { label: "Overtime pending", tone: "accent" };
+  if (day.overtime && day.overtime.status === "rejected") return { label: "Overtime rejected", tone: "quiet" };
   if (Number(day.overtimeHours) > 0) return { label: "Overtime", tone: "accent" };
+  if (Number(day.leaveHours) > 0) return { label: "Leave", tone: "info" };
   if (Number(day.workedHours) > 0) return { label: "Worked", tone: "ok" };
   return { label: day.date > today ? "Upcoming" : "Day off", tone: "quiet" };
 }
@@ -3172,6 +3226,7 @@ function payrollDayRow(day, context) {
   list.append(payrollLine("Scheduled", payrollHours(day.scheduledHours)), payrollLine("Worked", payrollHours(day.workedHours)));
   if (Number(day.leaveHours) > 0) list.append(payrollLine("Leave", payrollHours(day.leaveHours) + (day.leaveType ? " · " + day.leaveType : "")));
   if (Number(day.overtimeHours) > 0) list.append(payrollLine("Overtime", payrollHours(day.overtimeHours) + " · " + payrollMoney(day.overtimePay)));
+  if (day.overtime && day.overtime.status === "rejected") list.append(payrollLine("Regular hours credited", payrollHours(day.creditedHours)));
   if (Number(day.absenceDays) > 0) list.append(payrollLine("Absence", Number(day.absenceDays) + " day · " + payrollMoney(day.absenceDeduction)));
   if (Number(day.payAdjustment)) list.append(payrollLine("Pay adjustment", payrollMoney(day.payAdjustment)));
   list.append(payrollLine("Punches", (day.punches || []).map(function (punch) { return punch.time + " " + (punch.punchType || "punch") + (punch.corrected ? " (correction)" : ""); }).join(" · ") || "—"));
@@ -3180,20 +3235,73 @@ function payrollDayRow(day, context) {
   adjust.type = "button";
   adjust.addEventListener("click", function () { openPayrollAdjustment(day, context.employeeId, context.year, context.month); });
   details.append(summary, list, adjust);
+  const overtime = day.overtime;
+  if (overtime && overtime.status === "pending") {
+    list.append(payrollLine("Overtime pending", payrollHours(overtime.hours)));
+    const actions = todayEl("div", "request-actions");
+    ["approved", "rejected"].forEach(function (status) {
+      const button = requestButton(status === "approved" ? "Approve overtime" : "Reject overtime", "ghost-btn", function () {
+        runPayrollAction(button, {
+          action: "adminReviewOvertime", employeeId: context.employeeId, year: context.year, month: context.month,
+          date: day.date, revision: overtime.revision, status: status
+        });
+      });
+      actions.append(button);
+    });
+    details.append(actions);
+  }
+  if (overtime && (overtime.history || []).length) {
+    const history = todayEl("details", "log-details");
+    history.append(todayEl("summary", "", "Overtime decision history"));
+    overtime.history.forEach(function (item) {
+      history.append(todayEl("p", "", [payrollHours(item.hours), item.status, item.reviewedBy,
+        adminDate(item.reviewedAt, true), item.reason].filter(Boolean).join(" · ")));
+    });
+    details.append(history);
+  }
   return details;
 }
 
 // Pay first, then the month day by day; the full calculation is one tap away on each day.
+function payrollBreakdown(summary) {
+  const breakdown = todayEl("dl", "payroll-lines payroll-breakdown");
+  breakdown.append(payrollLine("Base salary", payrollMoney(summary.baseSalary)), payrollLine("Overtime pay", payrollMoney(summary.overtimePay)), payrollLine("Deductions", payrollMoney(-Math.abs(Number(summary.absenceDeduction || 0)))), payrollLine("Adjustments", payrollMoney(summary.payAdjustment)));
+  return breakdown;
+}
+
+async function runPayrollAction(button, payload) {
+  button.disabled = true;
+  setAdminResult("", false);
+  try {
+    const result = await postToBackend(Object.assign({ token: getAdminToken() }, payload));
+    setAdminStatus(result.message || "Payroll updated");
+    if (state.sessionRole === "admin" && state.adminView === "payroll") await loadPayroll();
+  } catch (error) {
+    setAdminResult(error.message || "Could not update payroll.", true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function renderPayrollReport(report, context) {
   const summary = report.summary || {};
   const box = document.getElementById("payroll-summary");
   box.replaceChildren();
   const monthLabel = new Date(context.year, context.month - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
-  const breakdown = todayEl("dl", "payroll-lines payroll-breakdown");
-  breakdown.append(payrollLine("Base salary", payrollMoney(summary.baseSalary)), payrollLine("Overtime pay", payrollMoney(summary.overtimePay)), payrollLine("Deductions", payrollMoney(-Math.abs(Number(summary.absenceDeduction || 0)))), payrollLine("Adjustments", payrollMoney(summary.payAdjustment)));
+  const breakdown = payrollBreakdown(summary);
   const stats = todayEl("p", "payroll-stats", [payrollHours(summary.workedHours) + " worked", payrollHours(summary.overtimeHours) + " overtime", payrollHours(summary.leaveHours) + " leave", Number(summary.absenceDays || 0) + " absent days"].join(" · "));
   box.append(todayEl("p", "payroll-who", (context.name || "Employee") + " · " + monthLabel), todayEl("p", "payroll-net-label", "Net pay"), todayEl("h2", "payroll-net", payrollMoney(summary.netPay)), breakdown, stats);
+  if (context.payslipRevision) {
+    const publish = requestButton(context.publishedAt ? "Publish revised payslip" : "Publish payslip", "primary-btn", function () {
+      runPayrollAction(publish, { action: "adminPublishPayslip", employeeId: context.employeeId, year: context.year,
+        month: context.month, revision: context.payslipRevision });
+    });
+    box.append(publish);
+    if (context.publishedAt) box.append(todayEl("p", "payroll-stats", "Last published " + adminDate(context.publishedAt, true)));
+  }
   const days = report.days || [];
+  const pending = days.filter(function (day) { return day.overtime && day.overtime.status === "pending"; }).length;
+  if (pending) box.append(todayEl("p", "payroll-review", pending + (pending === 1 ? " day has" : " days have") + " overtime awaiting review."));
   const flagged = days.filter(function (day) { return (day.warnings || []).length; }).length;
   if (flagged) box.append(todayEl("p", "payroll-review", flagged + (flagged === 1 ? " day needs" : " days need") + " review before this pay can be relied on."));
   const wrap = document.getElementById("payroll-records");
@@ -3201,22 +3309,43 @@ function renderPayrollReport(report, context) {
   days.forEach(function (day) { wrap.append(payrollDayRow(day, context)); });
 }
 
+let payrollLoad = 0;
 async function loadPayroll() {
-  const employeeData = await postToBackend({action:"adminGetEmployees",token:getAdminToken(),status:"all"});
-  const select=document.getElementById("payroll-employee");
-  const current=select.value; select.innerHTML=employeeOptions(employeeData.employees || []);select.value=current;
-  const month=document.getElementById("payroll-month");if(!month.value)month.value=new Date().toISOString().slice(0,7);
-  const summary=document.getElementById("payroll-summary"), records=document.getElementById("payroll-records"), audit=document.getElementById("payroll-audit");
-  if(!select.value){summary.replaceChildren(todayEl("p","requests-empty","Choose an employee to see their pay."));records.replaceChildren();audit.replaceChildren();return;}
-  const parts=month.value.split("-").map(Number);
-  summary.replaceChildren(todayEl("p","requests-empty","Loading monthly records..."));
-  records.replaceChildren();audit.replaceChildren();
-  const data=await postToBackend({action:"adminGetMonthlyReport",token:getAdminToken(),employeeId:select.value,year:parts[0],month:parts[1]}).catch(function(error) {
-    summary.replaceChildren(todayEl("p","requests-empty","Report unavailable. "+(error.message || "Could not load monthly records")));
+  const sequence = ++payrollLoad;
+  const token = getAdminToken();
+  const select = document.getElementById("payroll-employee");
+  const month = document.getElementById("payroll-month");
+  const summary = document.getElementById("payroll-summary");
+  const records = document.getElementById("payroll-records");
+  const audit = document.getElementById("payroll-audit");
+  summary.replaceChildren(todayEl("p", "requests-empty", "Loading monthly records..."));
+  records.replaceChildren();
+  audit.replaceChildren();
+  const isCurrent = function () { return sequence === payrollLoad && getAdminToken() === token; };
+
+  try {
+    const employeeData = await postToBackend({ action: "adminGetEmployees", token: token, status: "all" });
+    if (!isCurrent()) return;
+    const people = employeeData.employees || [];
+    const employeeId = select.value;
+    select.innerHTML = employeeOptions(people);
+    select.value = employeeId;
+    const person = people.find(function (item) { return item.employeeId === employeeId; });
+    if (!person) {
+      summary.replaceChildren(todayEl("p", "requests-empty", "Choose an employee to see their pay."));
+      return;
+    }
+    if (!month.value) month.value = localToday().slice(0, 7);
+    const [year, selectedMonth] = month.value.split("-").map(Number);
+    const data = await postToBackend({ action: "adminGetMonthlyReport", token: token, employeeId: employeeId, year: year, month: selectedMonth });
+    if (!isCurrent()) return;
+    const report = data.report || {};
+    renderPayrollReport(report, { employeeId: employeeId, name: person.name, year: year, month: selectedMonth,
+      payslipRevision: data.payslipRevision, publishedAt: data.publishedAt });
+    renderPayrollAudit(report);
+  } catch (error) {
+    if (!isCurrent()) return;
+    summary.replaceChildren(todayEl("p", "requests-empty", "Report unavailable. " + (error.message || "Could not load monthly records")));
     throw error;
-  });
-  const person=(employeeData.employees || []).find(function(item){return item.employeeId===select.value;});
-  const report=data.report||{};
-  renderPayrollReport(report,{employeeId:select.value,name:person?person.name:"",year:parts[0],month:parts[1]});
-  renderPayrollAudit(report);
+  }
 }

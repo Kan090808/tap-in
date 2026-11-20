@@ -14,9 +14,10 @@ This document records the product rules provided on 2026-10-10. It is the refere
 
 ## Punching and location
 
-- Employees can punch directly on the home page without signing in when the device is correctly bound and location is available.
-- A punch requires location permission and usable coordinates. Store its coordinates with the attendance record.
+- Employees can punch directly on the home page without signing in when the device is correctly bound.
+- Store coordinates provided by browser geolocation. GPS is preferred when available, with Wi-Fi positioning as a fallback. The browser and operating system select the source, and TapIn cannot verify it. If the browser returns no usable coordinates, accept the punch and record only the IP address as its location information.
 - In the admin attendance view, coordinates must open their position on a map when clicked.
+- Administrators can filter Attendance by calendar month and optionally select one employee. With no employee selected, show all employees for that month.
 - Administrators can export one employee's attendance records for one selected month.
 
 ## Shifts
@@ -24,11 +25,11 @@ This document records the product rules provided on 2026-10-10. It is the refere
 Recorded in [ADR 0001](adr/0001-shift-based-attendance.md) and [ADR 0002](adr/0002-shift-pay-belongs-to-start-day.md).
 
 - A Shift runs from a clock-in to its matching clock-out and may cross midnight. An employee is working while they have an Open shift.
-- An Open shift older than 16 hours is a Missing clock-out: it stops counting as working, the next punch is a clock-in, and it waits for a Correction.
+- An Open shift becomes a Missing clock-out strictly more than 24 hours after its clock-in Punch: it stops counting as working, the next punch is a clock-in, and it waits for a Correction.
 - Payroll counts a Shift's hours, absence check, overtime multiplier and lunch deduction on the day the Shift started, so a Saturday 22:00 to Sunday 06:00 Shift is eight Saturday hours with no Sunday double-time. A month's report includes every Shift that started in that month.
 - A Missing clock-out counts as zero hours and shows a report warning until a Correction supplies the clock-out.
 - A work schedule day may end earlier than it starts, meaning it finishes the next morning, and may not be longer than 16 hours. The lunch deduction applies only when the Shift or schedule day actually covers 13:00–14:00.
-- A Correction is checked against the punches around it in time, across days. It cannot sit at the same minute as another punch, repeat the type of an adjacent punch within 16 hours, or make a Shift longer than 16 hours.
+- A Correction is checked against the punches around it in time, across days. It cannot sit at the same minute as another punch, repeat the type of an adjacent punch within 24 hours, or make a Shift longer than 24 hours.
 
 ## Missed punches
 
@@ -49,6 +50,8 @@ Recorded in [ADR 0001](adr/0001-shift-based-attendance.md) and [ADR 0002](adr/00
 ## Overtime
 
 - Overtime applies only when a day's total exceeds eight hours, counting approved leave hours in that total.
+- The system automatically submits one overtime record per employee and workday with calculated overtime. Only overtime approved by an administrator counts toward pay. If rejected, the day counts as eight regular hours for payroll.
+- If a change to attendance or approved leave changes the overtime hours, the full revised amount requires approval again. Keep previous decisions for review.
 
 ## Payroll
 
@@ -66,14 +69,14 @@ Recorded in [ADR 0001](adr/0001-shift-based-attendance.md) and [ADR 0002](adr/00
 - The 7.5-to-eight-hour full-day credit is used for attendance and deduction classification, not for overtime. Overtime uses actual worked hours plus approved leave hours. Example: 7.5 actual worked hours plus four approved leave hours gives 11.5 counted hours and 3.5 overtime hours. If that leave was not intended, an administrator checks with the employee and cancels it; the employee may also cancel it.
 - The base hourly rate is base monthly salary divided by 26, then divided by 8.
 - Ordinary overtime hours are paid at 1.5 times the base hourly rate. On Sundays, only hours above eight use a 2-times rate. A Shift counts as Sunday work only when it starts on a Sunday.
-- Administrators see a current calculation that updates when approved attendance or leave records change. There is no payroll finalization or lock.
+- Administrators see a current calculation that updates when attendance, approved leave, or overtime decisions change. Administrators review and publish monthly payslips. Signed-in employees can view only their own published payslips. If a correction changes pay after publication, the employee continues to see the published version until an administrator reviews and publishes a revised payslip.
 - Each employee has a configurable monthly base salary. Administrators can review the selected employee's monthly hours and calculated pay and export the month as CSV.
-- At month end, administrators can adjust hours, absence classification, and pay. Each adjustment records a reason and who made it.
+- At month end, administrators can adjust hours, absence classification, and pay. Each adjustment records who made it. All Reason fields are optional, including those for leave, punch corrections, reviews, payroll adjustments, and employment term changes.
 
 ## Operating details
 
 - Punches explicitly identify **clock in** or **clock out**. Missing punches can be requested by employees for approval, or added directly by administrators.
-- Approved corrections have no position data. Device punches require a bound device and usable location.
+- Approved corrections have no position data. Device punches require a bound device and record browser coordinates or, if unavailable, only the IP address as location information.
 - Pending and canceled leave requests remain visible in leave history. Canceling approved leave immediately recalculates attendance and pay.
 - The confirmed overtime example is six actual worked hours plus four approved leave hours: two overtime hours. The 7.5-hour full-day credit does not inflate overtime.
 

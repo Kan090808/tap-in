@@ -111,7 +111,7 @@ function punchWarnings_(punches) {
   return warnings;
 }
 
-const OPEN_SHIFT_MAX_MS = 16 * 60 * 60 * 1000;
+const OPEN_SHIFT_MAX_MS = 24 * 60 * 60 * 1000;
 
 // An employee's current Shift state: an Open shift is a clock-in with no clock-out yet.
 // If it is older than OPEN_SHIFT_MAX_MS it is a Missing clock-out and no longer counts as working.
@@ -124,7 +124,7 @@ function shiftStateFromPunches_(punches, now) {
   const typed = punches.filter(function (punch) { return punch.punchType === "in" || punch.punchType === "out"; });
   const last = typed[typed.length - 1];
   if (!last || last.punchType !== "in") return closed;
-  const startedMs = Date.parse(last.date + "T" + last.time + ":00+08:00");
+  const startedMs = recordedPunchMs_(last);
   if (!isFinite(startedMs)) return closed;
   const expired = now.getTime() - startedMs > OPEN_SHIFT_MAX_MS;
   return { isOpen: !expired, startedAt: new Date(startedMs).toISOString(), missingClockOut: expired };
@@ -132,6 +132,11 @@ function shiftStateFromPunches_(punches, now) {
 
 function punchInstantMs_(punch) {
   return Date.parse(punch.date + "T" + punch.time + ":00+08:00");
+}
+
+function recordedPunchMs_(punch) {
+  const timestamp = Date.parse(punch.timestamp);
+  return Number.isFinite(timestamp) ? timestamp : punchInstantMs_(punch);
 }
 
 function addDays_(date, offset) {
@@ -165,7 +170,7 @@ function buildShifts_(punches, nowMs) {
       warnings.push({ date: item.punch.date, text: "Clock-out at " + item.punch.time + " has no matching clock-in" });
       return;
     }
-    if (item.ms - open.ms > OPEN_SHIFT_MAX_MS) {
+    if (recordedPunchMs_(item.punch) - recordedPunchMs_(open.punch) > OPEN_SHIFT_MAX_MS) {
       missing(open);
       warnings.push({ date: item.punch.date, text: "Clock-out at " + item.punch.time + " has no matching clock-in" });
     } else {
@@ -174,7 +179,7 @@ function buildShifts_(punches, nowMs) {
     open = null;
   });
   if (open) {
-    if (nowMs - open.ms > OPEN_SHIFT_MAX_MS) missing(open);
+    if (nowMs - recordedPunchMs_(open.punch) > OPEN_SHIFT_MAX_MS) missing(open);
     else shifts.push(shiftFrom(open, null, "open"));
   }
   return { shifts: shifts, warnings: warnings };
@@ -226,8 +231,8 @@ function requireShiftConsistentCorrection_(runtimeConfig, employeeId, correction
   const after = stream.filter(function (item) { return item.ms > instant; }).sort(function (a, b) { return a.ms - b.ms; })[0];
   if (before && before.type === correction.punchType && instant - before.ms <= OPEN_SHIFT_MAX_MS) throw new Error("Punch conflict: consecutive " + correction.punchType + " events");
   if (after && after.type === correction.punchType && after.ms - instant <= OPEN_SHIFT_MAX_MS) throw new Error("Punch conflict: consecutive " + correction.punchType + " events");
-  if (correction.punchType === "out" && before && before.type === "in" && instant - before.ms > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 16 hours");
-  if (correction.punchType === "in" && after && after.type === "out" && after.ms - instant > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 16 hours");
+  if (correction.punchType === "out" && before && before.type === "in" && instant - before.ms > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 24 hours");
+  if (correction.punchType === "in" && after && after.type === "out" && after.ms - instant > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 24 hours");
 }
 
 function requireValidPunches_(punches) {
@@ -272,7 +277,7 @@ function writeCorrection_(runtimeConfig, employee, correction, admin, submission
 function handleAdminRevokeCorrection_(request, runtimeConfig) {
   const admin = requireAdminSession_(request);
   const reason = normalizeText_(request.reason);
-  if (!reason || reason.charAt(0) === '=') throw new Error('Revocation reason is required');
+  if (reason.charAt(0) === '=') throw new Error("Invalid reason");
   const submissionId = correctionSubmissionId_(request);
   return integrityLock_(function () {
     const history = correctionRows_(runtimeConfig);

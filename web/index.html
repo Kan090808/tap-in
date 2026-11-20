@@ -134,6 +134,7 @@
                   <a id="mode-leave-link" href="./index.html?mode=leave" data-employee-mode="leave">Leave</a>
                   <a id="mode-calendar-link" href="./index.html?mode=calendar" data-employee-mode="calendar">Calendar</a>
                   <a id="mode-correction-link" href="./index.html?mode=correction" data-employee-mode="correction">Correction</a>
+                  <a href="./index.html?mode=payslip" data-employee-mode="payslip">Payslip</a>
                 </nav>
               </div>
             </section>
@@ -193,7 +194,7 @@
               <input id="leave-end" class="leave-date-input" type="date" />
             </div>
           </div>
-          <textarea id="leave-reason" class="leave-reason" placeholder="Reason for leave (required)" maxlength="200" rows="3"></textarea>
+          <textarea id="leave-reason" class="leave-reason" placeholder="Reason for leave (optional)" maxlength="200" rows="3"></textarea>
           <label>Sick leave proof (image or PDF) <input id="leave-proof" type="file" accept="image/png,image/jpeg,image/webp,.pdf,application/pdf" aria-describedby="leave-proof-hint" /></label>
           <p id="leave-proof-hint" class="meta">PNG, JPEG, WebP, or PDF, up to 5 MB.</p>
           <button id="leave-btn" class="leave-btn" type="button">Submit leave request</button>
@@ -204,7 +205,7 @@
           <form id="correction-form" class="admin-form">
             <label>Date and time <input id="correction-time" type="datetime-local" required /></label>
             <label>Direction <select id="correction-direction"><option value="in">Clock in</option><option value="out">Clock out</option></select></label>
-            <label>Reason <textarea id="correction-reason" required maxlength="500"></textarea></label>
+            <label>Reason <textarea id="correction-reason" maxlength="500"></textarea></label>
             <button class="primary-btn" type="submit">Send request</button>
           </form>
           <h3>My requests</h3><div id="employee-correction-history" class="table-wrap"></div>
@@ -218,6 +219,11 @@
             <button id="emp-cal-next" class="ghost-btn" type="button">Next month ›</button>
           </div>
           <div id="emp-cal-wrap" class="cal-wrap"></div>
+        </section>
+
+        <section id="payslip-area" class="employee-payslip" aria-label="Monthly payslip" hidden>
+          <label class="payroll-field"><span>Pay period</span><input id="payslip-month" type="month" /></label>
+          <div id="payslip-summary" class="payroll-summary" aria-live="polite"></div>
         </section>
 
         <section class="status-area">
@@ -255,7 +261,7 @@
 
         <section id="admin-more-panel" class="admin-card admin-more" hidden>
           <ul class="more-list">
-            <li><a href="./index.html?role=admin&view=logs" data-admin-view="logs"><span class="more-title">Attendance</span><span class="more-note">Latest clock-ins and clock-outs</span></a></li>
+            <li><a href="./index.html?role=admin&view=logs" data-admin-view="logs"><span class="more-title">Attendance</span><span class="more-note">Clock-ins and clock-outs by month</span></a></li>
             <li><a href="./index.html?role=admin&view=calendar" data-admin-view="calendar"><span class="more-title">Calendar</span><span class="more-note">Approved leave by month</span></a></li>
             <li><a href="./index.html?role=admin&view=config" data-admin-view="config"><span class="more-title">Settings</span><span class="more-note">Office network, GPS and data connection</span></a></li>
           </ul>
@@ -313,10 +319,18 @@
             <label>Salary effective month <input id="historical-terms-month" type="month" /></label>
       <label>Schedule (optional) <select id="historical-terms-schedule"></select></label>
             <label>Schedule effective date <input id="historical-terms-date" type="date" /></label>
-            <label>Evidence and reason <input id="historical-terms-reason" maxlength="500" required /></label>
+            <label>Evidence and reason <input id="historical-terms-reason" maxlength="500" /></label>
       <button type="submit" class="primary-btn">Save correction</button>
           </form>
      </details>
+          </section>
+          <section id="person-password" class="person-section person-password" hidden>
+            <div class="password-copy">
+              <h3>Password</h3>
+              <p class="form-note">After a reset, the employee sets a new password on their registered device.</p>
+            </div>
+            <button id="reset-employee-password-btn" class="ghost-btn" type="button">Reset password</button>
+            <p id="person-password-result" class="result" role="status"></p>
           </section>
           <section id="person-archive" class="person-section person-danger" hidden>
             <h3>Archive</h3>
@@ -357,12 +371,8 @@
 
         <section id="admin-logs-panel" class="admin-logs" hidden>
           <div class="logs-toolbar">
-            <select id="limit-select" aria-label="How many to show">
-              <option value="20">Latest 20</option>
-              <option value="50" selected>Latest 50</option>
-              <option value="100">Latest 100</option>
-              <option value="200">Latest 200</option>
-            </select>
+            <label class="payroll-field"><span>Month</span><input id="attendance-month" type="month" /></label>
+            <label class="payroll-field"><span>Employee</span><select id="attendance-employee"><option value="">All employees</option></select></label>
             <button id="reload-logs-btn" type="button" class="ghost-btn">Refresh</button>
           </div>
           <ul id="logs-list" class="logs-list"></ul>
@@ -409,7 +419,7 @@
               <h3>Schedule</h3>
               <label>Name <input id="schedule-name" required /></label>
               <label>Effective date <input id="schedule-effective" type="date" required /></label>
-              <label>Change reason <input id="schedule-terms-reason" maxlength="500" required /></label>
+              <label>Change reason <input id="schedule-terms-reason" maxlength="500" /></label>
               <p class="form-note">Backdated changes recalculate past reports.</p>
             </section>
             <section class="person-section">
@@ -449,7 +459,7 @@
             <label>Date and time <input id="admin-correction-time" type="datetime-local" required /></label>
             <label>Direction <select id="admin-correction-direction"><option value="in">Clock in</option><option value="out">Clock out</option></select></label>
             <label>Replaces request (optional) <input id="admin-correction-replaces" readonly /></label>
-            <label>Reason <textarea id="admin-correction-reason" required maxlength="500"></textarea></label>
+            <label>Reason <textarea id="admin-correction-reason" maxlength="500"></textarea></label>
             <p id="add-punch-error" class="result error" role="alert"></p>
             <div class="employee-form-actions"><button id="add-punch-cancel" class="ghost-btn" type="button">Cancel</button><button class="primary-btn" type="submit">Add punch</button></div>
           </form>
@@ -460,7 +470,7 @@
 <label>Hours <input id="payroll-adjustment-hours" type="number" min="0" max="24" step="0.01" placeholder="Keep current hours" /></label>
             <label>Absence <select id="payroll-adjustment-absence"><option value="">Keep current</option><option value="0">None</option><option value="0.5">Half day</option><option value="1">Full day</option></select></label>
             <label>Pay adjustment (MYR) <input id="payroll-adjustment-pay" type="number" step="0.01" placeholder="No change" /></label>
-            <label>Reason <textarea id="payroll-adjustment-reason" maxlength="500" required></textarea></label>
+            <label>Reason <textarea id="payroll-adjustment-reason" maxlength="500"></textarea></label>
             <p id="payroll-adjustment-error" class="result error" role="alert"></p>
             <div class="employee-form-actions"><button id="payroll-adjustment-cancel" class="ghost-btn" type="button">Cancel</button><button id="payroll-adjustment-save" class="primary-btn" type="submit">Save adjustment</button></div>
           </form>

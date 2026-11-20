@@ -1133,3 +1133,58 @@ body[data-view="admin"] .portal-app.is-admin .mode-bar {
   border: 1px solid #d7e5df;
   border-radius: 14px;
 }
+
+
+/* ---------- Employee payslip ---------- */
+.employee-payslip:not([hidden]) {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+.employee-payslip .payroll-field {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 15rem);
+  color: #365849;
+  font-size: .875rem;
+  font-weight: 700;
+}
+.employee-payslip input { width: 100%; min-width: 0; min-height: 44px; }
+.employee-payslip .payroll-summary {
+  display: grid;
+  gap: 12px;
+  padding: clamp(18px, 5vw, 28px);
+  border: 1px solid #dce8de;
+  border-radius: 22px;
+  background: linear-gradient(145deg, #edf5ee 0%, #fff 70%);
+}
+.employee-payslip :is(.payroll-who, .payroll-net, .payroll-net-label, .payroll-stats, .requests-empty) { margin: 0; }
+.employee-payslip .payroll-who { font-size: 1.125rem; color: #244b3b; }
+.employee-payslip :is(.payroll-net-label, .payroll-stats) { font-size: .8125rem; color: #506a5d; }
+.employee-payslip .payroll-net-label { margin-top: 6px; font-weight: 700; }
+.employee-payslip .payroll-net {
+  color: #1d4a3b;
+  font-size: clamp(2rem, 9vw, 3.5rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.06;
+  letter-spacing: -.05em;
+  overflow-wrap: anywhere;
+}
+.employee-payslip .payroll-lines {
+  margin: 4px 0;
+  padding-inline: 14px;
+  border: 1px solid #e3ebe3;
+  border-radius: 12px;
+  background: #fff;
+}
+.employee-payslip .payroll-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  font-size: .875rem;
+}
+.employee-payslip .payroll-line + .payroll-line { border-top: 1px solid #e3ebe3; }
+.employee-payslip .payroll-line dd { margin: 0; font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+.employee-payslip .payroll-line dt { color: #506a5d; }

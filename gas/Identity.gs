@@ -26,7 +26,7 @@ function attendanceRows_(config) {
     return {
       rowNumber: index + 2, sourceId: "device:" + (index + 2), timestamp: timestamp,
       employeeName: normalizeText_(row[1]), deviceUUID: normalizeText_(row[2]),
-      employeeId: normalizeText_(row[8]), locationStatus: normalizeText_(row[4]),
+      employeeId: normalizeText_(row[8]), ipAddress: normalizeText_(row[3]), locationStatus: normalizeText_(row[4]),
       latitude: row[5] == null ? "" : row[5], longitude: row[6] == null ? "" : row[6], punchType: normalizeText_(row[7]),
       date: valid ? Utilities.formatDate(instant, "Asia/Taipei", "yyyy-MM-dd") : "",
       time: valid ? Utilities.formatDate(instant, "Asia/Taipei", "HH:mm") : ""

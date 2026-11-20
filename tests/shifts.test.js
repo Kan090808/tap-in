@@ -49,7 +49,9 @@ test('a long night Shift earns overtime above eight hours on the start day only'
   const gas = fixture([['2026-10-05', '20:00', 'in'], ['2026-10-06', '07:00', 'out']]);
   const monday = day(report(gas, 2026, 10), '2026-10-05');
   assert.equal(monday.workedHours, 11);
-  assert.equal(monday.overtimeHours, 3);
+  assert.equal(monday.overtime.hours, 3);
+  assert.equal(monday.overtime.status, 'pending');
+  assert.equal(monday.overtimeHours, 0);
 });
 
 test('a Shift that starts on the last day of a month belongs to that month', () => {
@@ -82,9 +84,9 @@ test('a Correction may close an overnight Shift on the next day', () => {
 
 test('Corrections that would conflict with neighbouring punches on other days are rejected', () => {
   const gas = fixture([['2026-10-05', '09:00', 'in']]);
-  const tooLong = gas.admin({ action: 'adminAddCorrection', employeeId: 'e1', date: '2026-10-06', time: '02:00', punchType: 'out', reason: 'Too late', submissionId: 'long-1' });
+  const tooLong = gas.admin({ action: 'adminAddCorrection', employeeId: 'e1', date: '2026-10-06', time: '09:01', punchType: 'out', reason: 'Too late', submissionId: 'long-1' });
   assert.equal(tooLong.ok, false);
-  assert.match(tooLong.message, /16 hours/);
+  assert.match(tooLong.message, /24 hours/);
   const doubleIn = gas.admin({ action: 'adminAddCorrection', employeeId: 'e1', date: '2026-10-05', time: '20:00', punchType: 'in', reason: 'Second start', submissionId: 'in-2' });
   assert.equal(doubleIn.ok, false);
   assert.match(doubleIn.message, /consecutive in/);
@@ -105,16 +107,16 @@ test('device punches follow the open Shift across midnight', () => {
   const sequence = (type, at) => gas.context.validatePunchSequence_(config, 'Alex', 'd1', type, new Date(at));
   assert.doesNotThrow(() => sequence('out', '2026-10-06T06:00:00+08:00'));
   assert.throws(() => sequence('in', '2026-10-06T06:00:00+08:00'), /already clocked in/);
-  assert.throws(() => sequence('out', '2026-10-06T20:00:00+08:00'), /Clock in before clocking out/);
-  assert.doesNotThrow(() => sequence('in', '2026-10-06T20:00:00+08:00'));
+  assert.throws(() => sequence('out', '2026-10-06T22:00:01+08:00'), /Clock in before clocking out/);
+  assert.doesNotThrow(() => sequence('in', '2026-10-06T22:00:01+08:00'));
 });
 
-test('the Shift state is open within 16 hours and a Missing clock-out after', () => {
+test('the Shift state is open through 24 hours and a Missing clock-out after', () => {
   const gas = fixture([['2026-10-05', '09:00', 'in']]);
   const state = at => gas.context.employeeShiftState_(gas.context.getRuntimeConfig_(), 'e1', new Date(at));
   assert.equal(state('2026-10-05T10:00:00+08:00').isOpen, true);
-  assert.equal(state('2026-10-06T00:59:00+08:00').isOpen, true);
-  const late = state('2026-10-06T01:01:00+08:00');
+  assert.equal(state('2026-10-06T09:00:00+08:00').isOpen, true);
+  const late = state('2026-10-06T09:00:01+08:00');
   assert.equal(late.isOpen, false);
   assert.equal(late.missingClockOut, true);
 });
@@ -148,4 +150,16 @@ test('an overnight schedule group can be saved and gives the employee the right 
   assert.equal(monday.scheduledHours, 8);
   assert.equal(monday.workedHours, 8);
   assert.equal(monday.absenceDays, 0);
+});
+
+test('attendance filters by business month and stable employee ID', () => {
+  const gas = fixture([['2026-10-31', '23:00', 'in'], ['2026-11-01', '06:00', 'out']]);
+  gas.sheets.get('AttendanceLogs').appendRow([taipei('2026-11-01', '09:00'), 'Sam', 'd2', '203.0.113.21', 'Remote/Field', '', '', 'in', 'e2']);
+  const request = { action: 'adminGetLogs', year: 2026, month: 11 };
+  assert.equal(gas.post(request).ok, false);
+  assert.deepEqual(gas.admin(request).logs.map(row => row.employeeId), ['e2', 'e1']);
+  const filtered = gas.admin({ ...request, employeeId: 'e2' }).logs;
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].ipAddress, '203.0.113.21');
+  assert.equal(filtered[0].latitude, '');
 });

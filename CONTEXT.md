@@ -29,5 +29,11 @@ A request to add, replace or revoke a Punch, submitted by an employee or entered
 _Avoid_: Missed punch, amendment, fix
 
 **Missing clock-out**:
-An Open shift that has gone on too long to be real work, so it is treated as a forgotten clock-out. It no longer counts as the employee's current state and waits for a correction.
+An Open shift still awaiting a clock-out more than 24 hours after its clock-in. It no longer counts as the employee's current state and waits for a correction.
 _Avoid_: Abandoned shift, unclosed punch
+
+**Overtime record**:
+The overtime calculated for one employee and workday, subject to an administrator's decision before it counts toward pay.
+
+**Payslip**:
+An employee's monthly pay statement, available to that employee after an administrator publishes it.

@@ -75,13 +75,12 @@ test('real correction direct entries, approvals, retries and revocation share ef
  const duplicate=g.sheet('CorrectionRequests',g.sheets.get('CorrectionRequests').data.concat([['pending','e1','Alex','d1','2026-10-01','in','09:00','missed','pending','2026-10-01T00:00:00Z','','']]));
  assert.equal(g.admin({action:'adminUpdateCorrection',requestId:'pending',status:'approved'}).ok,false);
  assert.equal(duplicate.data[3][8],'pending');
- assert.equal(g.admin({action:'adminRevokeCorrection',requestId:first.requestId,reason:'',submissionId:'revoke-1'}).ok,false);
- const revoke={action:'adminRevokeCorrection',requestId:first.requestId,reason:'Wrong date',submissionId:'revoke-1'};
+ const revoke={action:'adminRevokeCorrection',requestId:first.requestId,reason:'',submissionId:'revoke-1'};
  assert.equal(g.admin(revoke).ok,true); assert.equal(g.admin(revoke).ok,true);
  assert.equal(g.context.pairedWorkHours_(g.context.effectivePunches_({},'e1','2026-10-01'),4),0);
  const all=g.admin({action:'adminGetCorrections',status:'all'}).corrections;
  const revoked=all.find(row=>row.requestId===first.requestId);
- assert.equal(revoked.status,'revoked'); assert.equal(revoked.reviewedBy,'admin'); assert.ok(revoked.reviewedAt); assert.equal(revoked.revocationReason,'Wrong date'); assert.equal(revoked.origin,'admin');
+ assert.equal(revoked.status,'revoked'); assert.equal(revoked.reviewedBy,'admin'); assert.ok(revoked.reviewedAt); assert.equal(revoked.revocationReason,''); assert.equal(revoked.origin,'admin');
 });
 test('real payroll adjustments require valid daily scope for hours and retain month money',()=>{
  const g=fixture();

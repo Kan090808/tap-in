@@ -7,6 +7,26 @@ function employeeCredential_(employeeId) {
   return raw ? JSON.parse(raw) : null;
 }
 
+function handleAdminResetEmployeePassword_(request, runtimeConfig) {
+  const admin = requireAdminSession_(request);
+  const employeeId = normalizeText_(request.employeeId);
+  if (!employeeId) throw new Error("Employee ID is required");
+  return integrityLock_(function () {
+    const employee = employeeRows_(runtimeConfig).find(function (item) {
+      return item.employeeId === employeeId && item.status === "active";
+    });
+    if (!employee) throw new Error("Active employee not found");
+    const properties = PropertiesService.getScriptProperties();
+    properties.deleteProperty(EMPLOYEE_SESSION_PREFIX + employeeId);
+    properties.deleteProperty(EMPLOYEE_LOGIN_GUARD_PREFIX + employeeId);
+    properties.deleteProperty(EMPLOYEE_PASSWORD_PREFIX + employeeId);
+    appendAuditLogSafe_(runtimeConfig, {
+      eventType: "employee_password_reset", username: admin, detail: "Employee ID: " + employeeId
+    });
+    return jsonResponse_(true, "Password reset. The employee can set a new password on their registered device.");
+  });
+}
+
 function handleEmployeeSetupPassword_(request, runtimeConfig) {
   return integrityLock_(function () {
     const employee = requireEmployeeByDevice_(runtimeConfig, request.deviceUUID);

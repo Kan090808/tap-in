@@ -27,8 +27,7 @@
   - Compares current IP against OFFICE_STATIC_IP.
   - Labels logs as Office (Match) or Remote/Field (Mismatch).
 - Geolocation:
-  - Requires usable GPS coordinates (Lat/Lng) for every device punch and stores them with the record.
-  - Accuracy check to prevent GPS spoofing apps.
+  - Stores browser-provided coordinates with a device punch. If coordinates are unavailable, the punch records the IP address as its location information.
 - Identity via Device UUID:
   - Uses local Device UUID to identify employee binding records.
 - Employee Roster:

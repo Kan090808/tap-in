@@ -167,13 +167,13 @@ test('mismatched setup passwords cannot be submitted',async()=>{
 
 test('one punch disables the button and ignores concurrent taps',async()=>{
   const a=app();
-  a.run('var finishLocation;var calls=0;getPublicIP=()=>{calls++;return new Promise(resolve=>{finishLocation=resolve})};getCurrentPosition=async()=>({coords:{latitude:1,longitude:1,accuracy:1}});fetchNetworkTimestamp=async()=>1;postToBackend=async()=>({ok:true});');
+  a.run('var finishLocation;var calls=0;getPublicIP=()=>{throw new Error("IP lookup must not run when coordinates are available")};getCurrentPosition=()=>{calls++;return new Promise(resolve=>{finishLocation=resolve})};fetchNetworkTimestamp=async()=>1;postToBackend=async()=>({ok:true});');
   const pending=a.run('handlePunch()');
   assert.equal(a.elements.get('punch-btn').disabled,true);
   assert.equal(a.elements.get('punch-btn')['aria-busy'],'true');
   await a.run('handlePunch()');
   assert.equal(a.run('calls'),1);
-  a.run('finishLocation("1.2.3.4")');await pending;
+  a.run('finishLocation({coords:{latitude:1,longitude:1,accuracy:1}})');await pending;
   assert.equal(a.elements.get('punch-btn').disabled,false);
   assert.equal('aria-busy' in a.elements.get('punch-btn'),false);
 });
@@ -250,7 +250,7 @@ test('all public IP timeouts send no punch and restore the button with actionabl
   await a.run('handlePunch()');
   assert.equal(lookups,2);
   const result=a.elements.get('punch-error').textContent;
-  assert.match(result,/Could not get your location or public IP address/);
+  assert.match(result,/Could not get your public IP address/);
   assert.match(result,/No punch was submitted/);
   assert.doesNotMatch(result,/fetch is aborted/);
   assert.equal(a.elements.get('punch-btn').disabled,false);
@@ -278,11 +278,11 @@ test('a Missing clock-out is explained with a path to a Correction',()=>{
   assert.ok(detail.children.some(child=>child.dataset&&child.dataset.employeeMode==='correction'));
 });
 
-test('an Open shift older than 16 hours is shown as a Missing clock-out without waiting for a reload',()=>{
+test('an Open shift older than 24 hours is shown as a Missing clock-out without waiting for a reload',()=>{
   const a=app();
   a.run('enterEmployeePortal({employeeName:"Alex",deviceUUID:"uuid",token:"t",serverTime:"2026-10-05T01:30:00.000Z",shift:{isOpen:true,startedAt:"2026-10-05T01:00:00.000Z",missingClockOut:false}})');
   assert.equal(a.elements.get('stage').dataset.state,'working');
-  a.run('state.serverOffsetMs=17*60*60*1000;renderStateDetail()');
+  a.run('state.serverOffsetMs=Date.parse("2026-10-06T01:01:00Z")-Date.now();renderStateDetail()');
   assert.equal(a.elements.get('stage').dataset.state,'out');
 });
 
@@ -315,12 +315,12 @@ test('historical payroll dropdown includes archived employees regardless of acti
   assert.match(a.elements.get('payroll-employee').innerHTML,/Former \(Archived\)/);
 });
 
-test('terms changes require reason and explicit backdate confirmation',()=>{
+test('terms changes allow a blank reason and require explicit backdate confirmation',()=>{
   const a=app();a.run('localToday=()=>"2026-10-23"');
   a.elements.get('employee-id-input').value='emp';
   a.run('initializeTermsDates()');
   assert.equal(a.elements.get('employee-salary-effective').value,'2026-11');
-  assert.throws(()=>a.run('termsChangeFields(true,false,false)'),/reason/);
+  assert.equal(a.run('termsChangeFields(true,false,false).reason'),'');
   a.elements.get('employee-terms-reason').value='Documented correction';
   a.elements.get('employee-salary-effective').value='2026-10';
   a.context.window.confirm=()=>false;
@@ -369,7 +369,7 @@ test('Taipei effective dates are ISO even when locale date formatting uses slash
 
 test('new employee save does not treat a blank stored id as the employee being edited', async () => {
   const a = app();
-  a.run('localToday=()=>"2026-10-24";employees=[{employeeId:"",name:"Legacy",monthlySalary:5200,scheduleGroupId:"mon-sat",status:"active"}];');
+  a.run('loadEmployees=async()=>{};localToday=()=>"2026-10-24";employees=[{employeeId:"",name:"Legacy",monthlySalary:5200,scheduleGroupId:"mon-sat",status:"active"}];');
   a.elements.get('employee-name-input').value = 'New hire';
   a.elements.get('employee-salary-input').value = '5200';
   a.elements.get('employee-schedule-input').value = 'mon-sat';
@@ -378,8 +378,8 @@ test('new employee save does not treat a blank stored id as the employee being e
   let calls = 0;
   a.context.window.confirm = () => { throw new Error('confirmation should not be required'); };
   a.context.postToBackend = async () => { calls += 1; return {}; };
-  await assert.rejects(a.run('saveEmployee()'), /Enter a reason for the salary or schedule change/);
-  assert.equal(calls, 0);
+  await a.run('saveEmployee()');
+  assert.equal(calls, 1);
 });
 
 test('new employee current-month salary does not require historical confirmation',()=>{
@@ -681,7 +681,7 @@ test('approving is one tap and the card shows the new status where it stood', as
   assert.equal(a.run('calls.find(p=>p.action==="adminUpdateCorrection")').status, 'approved');
 });
 
-test('rejecting asks for a note first and sends nothing until there is one', async () => {
+test('rejecting allows a blank review note', async () => {
   const a = requestsApp([leaveRequest()]);
   await a.run('loadAdminRequests()');
   const card = a.elements.get('requests-list').children[0];
@@ -691,15 +691,11 @@ test('rejecting asks for a note first and sends nothing until there is one', asy
   const field = form.children[0];
   field.value = '   ';
   await submit(form);
-  assert.equal(a.run('calls.some(p=>p.action==="adminUpdateLeaveStatus")'), false);
-  assert.match(texts(card).join('|'), /Add a note first/);
-  field.value = 'Peak week';
-  await submit(form);
   await tick();
   const sent = a.run('calls.find(p=>p.action==="adminUpdateLeaveStatus")');
   assert.equal(sent.status, 'rejected');
-  assert.equal(sent.reviewNote, 'Peak week');
-  assert.match(texts(card.replacedBy).join('|'), /Rejected.*Peak week/s);
+  assert.equal(sent.reviewNote, '');
+  assert.match(texts(card.replacedBy).join('|'), /Rejected/);
 });
 
 test('a decision the server refuses leaves the card in place and says why', async () => {
@@ -1324,4 +1320,18 @@ test('the service worker never remembers a backend that is not the real Apps Scr
   const broken = serviceWorker();
   await broken.load('this is not a config');
   assert.equal(broken.calls.put.length, 0);
+});
+
+test('employee password reset uses the saved employee ID and requires confirmation', async () => {
+  const a = app();
+  a.run('employees=[{employeeId:"emp-1",name:"Alex",status:"active"}];let requests=[];postToBackend=async request=>{requests.push(request);return {message:"Password reset."};};');
+  a.elements.get('employee-id-input').value = 'emp-1';
+  a.context.window.confirm = () => false;
+  await a.run('resetEmployeePassword()');
+  assert.equal(a.run('requests.length'), 0);
+  a.context.window.confirm = () => true;
+  await a.run('resetEmployeePassword()');
+  assert.equal(a.run('requests[0].action'), 'adminResetEmployeePassword');
+  assert.equal(a.run('requests[0].employeeId'), 'emp-1');
+  assert.equal(a.elements.get('person-password-result').textContent, 'Password reset.');
 });

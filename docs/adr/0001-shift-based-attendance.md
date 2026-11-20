@@ -1,6 +1,6 @@
 # Attendance state and payroll are based on Shifts, not calendar days
 
-Some employees work overnight, so a clock-in on one day can be closed by a clock-out on the next. The punch button's state and payroll pairing therefore follow Shifts (clock-in to matching clock-out, belonging to the day the Shift started) instead of grouping Punches by calendar day. An Open shift older than 16 hours becomes a Missing clock-out: the button resets to "Clock in" and the Shift waits for a correction.
+Some employees work overnight, so a clock-in on one day can be closed by a clock-out on the next. The punch button's state and payroll pairing therefore follow Shifts (clock-in to matching clock-out, belonging to the day the Shift started) instead of grouping Punches by calendar day. An Open shift becomes a Missing clock-out strictly more than 24 hours after its clock-in Punch: the button resets to "Clock in" and the Shift waits for a correction.
 
 ## Considered Options
 

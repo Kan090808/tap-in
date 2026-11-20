@@ -398,7 +398,7 @@ tbody tr:hover {
 #admin-shell .status-badge.approved, #admin-shell .status-badge.active, #admin-shell .status-approved, #admin-shell .status-active { background: #e3f1e7; color: #2a7145; }
 #admin-shell .status-badge.rejected, #admin-shell .status-badge.revoked, #admin-shell .status-rejected, #admin-shell .status-revoked { background: #f9e8e4; color: #a04d3b; }
 #admin-shell .empty-state { text-align: center; color: #7c897e; padding: 40px 16px; font-size: 14px; }
-#admin-shell #payroll-summary { white-space: normal; margin: 24px 0; }
+#admin-shell #payroll-summary { white-space: normal; margin: 0; }
 #admin-shell .payroll-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 #admin-shell .payroll-metric { padding: 20px; border-radius: 14px; background: #f3f6f1; }
 #admin-shell .payroll-metric.primary { background: #245a49; color: #fff; }
@@ -629,9 +629,61 @@ tbody tr:hover {
 
 /* ---------- Payroll ---------- */
 #admin-shell .admin-payroll { grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
-#admin-shell .payroll-controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto; gap: 10px; align-items: end; }
+#admin-shell :is(.payroll-controls, .logs-toolbar) {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid #e3e9e4;
+  border-radius: 16px;
+  background: #fff;
+}
+#admin-shell .logs-toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; }
+#admin-shell .payroll-field > span { color: #38594a; font-size: 13px; font-weight: 700; }
+#admin-shell .payroll-field :is(select, input) { width: 100%; min-width: 0; min-height: 44px; }
+#admin-shell .payroll-summary:has(.payroll-net) {
+  padding: clamp(18px, 4vw, 30px);
+  border: 1px solid #dce8de;
+  border-radius: 22px;
+  background: linear-gradient(145deg, #edf5ee 0%, #fff 68%);
+}
+#admin-shell .payroll-summary > button { justify-self: start; }
+#admin-shell .payroll-lines.payroll-breakdown {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 8px;
+}
+#admin-shell .payroll-breakdown .payroll-line {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #e3ebe3;
+  border-radius: 12px;
+  background: #fff;
+}
+#admin-shell .payroll-breakdown .payroll-line dd { text-align: left; font-variant-numeric: tabular-nums; }
+#admin-shell .payroll-day-summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-inline: 4px;
+  border: solid #577366;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+#admin-shell .payroll-day[open] > summary::after { transform: rotate(225deg); }
+#admin-shell .payroll-day > .request-actions { margin: 0 16px 16px; }
+#admin-shell .payroll-day > .log-details { margin: 0 16px 16px; padding: 8px 12px; border-radius: 10px; background: #eef4ef; }
+#admin-shell .person-password {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  background: #f5f9f5;
+}
+#admin-shell .password-copy .form-note { margin: 5px 0 0; }
+#admin-shell #person-password-result { grid-column: 1 / -1; margin: 0; }
+#admin-shell #person-password-result:empty { display: none; }
 #admin-shell .payroll-field { display: grid; gap: 6px; }
-#admin-shell .payroll-summary { display: grid; gap: 14px; }
+#admin-shell .payroll-summary { display: grid; gap: 16px; }
 #admin-shell .payroll-who { margin: 0; font-size: 15px; font-weight: 650; color: #64766b; }
 #admin-shell .payroll-net-label { margin: 6px 0 -8px; font-size: 14px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #77867b; }
 #admin-shell h2.payroll-net { margin: 0; font-size: clamp(44px, 13vw, 80px); font-weight: 800; letter-spacing: -.055em; line-height: 1; overflow-wrap: anywhere; color: #1d4a3b; }
@@ -644,7 +696,7 @@ tbody tr:hover {
 #admin-shell .payroll-days { display: grid; gap: 0; border: 1px solid #e3e9e4; border-radius: 16px; background: #fff; overflow: hidden; }
 #admin-shell .payroll-days:empty { display: none; }
 #admin-shell .payroll-day + .payroll-day { border-top: 1px solid #e8eee8; }
-#admin-shell .payroll-day-summary { display: grid; grid-template-columns: minmax(0, 1.1fr) auto auto; gap: 12px; align-items: center; min-height: 56px; padding: 10px 16px; cursor: pointer; list-style: none; }
+#admin-shell .payroll-day-summary { display: grid; grid-template-columns: minmax(0, 1.1fr) auto auto auto; gap: 12px; align-items: center; min-height: 56px; padding: 10px 16px; cursor: pointer; list-style: none; }
 #admin-shell .payroll-day-summary::-webkit-details-marker { display: none; }
 #admin-shell .payroll-day[open] { background: #fbfcfa; }
 #admin-shell .payroll-day-date { font-size: 15px; font-weight: 700; color: #223e33; }
@@ -659,27 +711,30 @@ tbody tr:hover {
 #admin-shell .status-badge.tone-quiet { background: #f0f3f0; color: #7c897e; }
 #admin-shell .payroll-audit { display: grid; gap: 12px; }
 @media (max-width: 760px) {
-  #admin-shell .payroll-controls { grid-template-columns: 1fr 1fr; }
-  #admin-shell .payroll-controls .ghost-btn { grid-column: 1 / -1; }
-  #admin-shell .payroll-day-summary { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+  #admin-shell :is(.payroll-controls, .logs-toolbar) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #admin-shell :is(.payroll-controls, .logs-toolbar) > button { grid-column: 1 / -1; justify-self: start; }
+  #admin-shell .payroll-day-summary { grid-template-columns: minmax(0, 1fr) auto auto; row-gap: 4px; }
+  #admin-shell .payroll-day-summary::after { grid-column: 3; grid-row: 1 / span 2; }
   #admin-shell .payroll-day-hours { grid-column: 1; }
   #admin-shell .payroll-day-summary .status-badge { grid-column: 2; grid-row: 1 / span 2; }
 }
 
 /* ---------- Attendance ---------- */
 #admin-shell .admin-logs { grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
-#admin-shell .logs-toolbar { display: flex; gap: 10px; }
-#admin-shell .logs-toolbar select { flex: 1 1 auto; }
+@media (max-width: 390px) {
+  #admin-shell :is(.payroll-controls, .logs-toolbar, .person-password) { grid-template-columns: minmax(0, 1fr); }
+  #admin-shell .person-password > button { justify-self: start; }
+}
 #admin-shell .logs-list { margin: 0; padding: 0; list-style: none; border: 1px solid #e3e9e4; border-radius: 16px; background: #fff; overflow: hidden; }
 #admin-shell .logs-list:empty { display: none; }
-#admin-shell .log-item { display: grid; gap: 4px; padding: 14px 16px; }
+#admin-shell .log-item { display: grid; gap: 7px; padding: 16px 18px; }
 #admin-shell .log-item + .log-item { border-top: 1px solid #e8eee8; }
 #admin-shell .log-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #admin-shell .log-name { font-size: 16px; font-weight: 700; color: #223e33; }
 #admin-shell .log-where { padding: 2px 10px; border-radius: 999px; background: #e3f1e7; color: #2a7145; font-size: 12px; font-weight: 700; }
 #admin-shell .log-what { margin: 0; font-size: 14px; color: #345547; font-weight: 600; }
 #admin-shell .log-map { justify-self: start; font-size: 13px; color: #245a49; font-weight: 600; }
-#admin-shell .log-details { font-size: 13px; color: #77867b; }
+#admin-shell .log-details { font-size: 13px; color: #5d7165; }
 #admin-shell .log-details summary { min-height: 32px; cursor: pointer; color: #245a49; font-weight: 600; }
 #admin-shell .log-details p { margin: 2px 0; overflow-wrap: anywhere; }
 

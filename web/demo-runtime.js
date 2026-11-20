@@ -407,6 +407,7 @@
           return handleEmployeeResolveSession_(request, runtimeConfig);
         }
         const additionalActions = {
+          adminResetEmployeePassword: handleAdminResetEmployeePassword_,
           employeeSetupPassword: handleEmployeeSetupPassword_,
           employeeLogin: handleEmployeeLogin_,
           employeeLogout: handleEmployeeLogout_,
@@ -429,6 +430,9 @@
           adminPreviewMigration: handleAdminPreviewMigration_,
           adminApplyMigration: handleAdminApplyMigration_,
           adminGetMonthlyReport: handleAdminGetMonthlyReport_,
+          adminReviewOvertime: handleAdminReviewOvertime_,
+          adminPublishPayslip: handleAdminPublishPayslip_,
+          employeeGetPayslip: handleEmployeeGetPayslip_,
           adminSaveMonthlyAdjustment: handleAdminSaveMonthlyAdjustment_,
           adminExportMonthlyCsv: handleAdminExportMonthlyCsv_
         };
@@ -467,7 +471,7 @@
       requireEmployeeSession_(request, runtimeConfig);
       validatePunchRequest_(request, runtimeConfig);
       requireFreshRequest_(request, "punch", DEFAULT_CONFIG.REQUEST_FRESHNESS_WINDOW_MS);
-      const locationStatus = request.ipAddress === runtimeConfig.officeStaticIp ? "Office" : "Remote/Field";
+      const locationStatus = request.ipAddress && request.ipAddress === runtimeConfig.officeStaticIp ? "Office" : request.ipAddress ? "Remote/Field" : "Coordinates recorded";
       const serverTime = new Date2();
       let employeeName;
       const punchType = normalizeText_(request.punchType).toLowerCase();
@@ -637,6 +641,16 @@
     }
     function handleAdminGetLogs_(request, runtimeConfig) {
       requireAdminSession_(request);
+      if (request.year != null || request.month != null || request.employeeId) {
+        const year = Number(request.year), month = Number(request.month);
+        if (!Number.isInteger(year) || year < 2e3 || year > 2099 || !Number.isInteger(month) || month < 1 || month > 12) throw new Error("Invalid attendance month");
+        const period = year + "-" + pad2_(month);
+        const employeeId = normalizeText_(request.employeeId);
+        const logs2 = attendanceRows_(runtimeConfig).filter(function(row) {
+          return row.date.slice(0, 7) === period && (!employeeId || row.employeeId === employeeId);
+        }).reverse();
+        return jsonResponse_(true, "Logs loaded", { logs: logs2 });
+      }
       const limit = sanitizeLimit_(request.limit);
       const sheet = getSheetIfExists_(runtimeConfig, runtimeConfig.logSheetName);
       if (!sheet) {
@@ -945,9 +959,7 @@
       if (endDate < startDate) {
         throw new Error("End date cannot be before start date");
       }
-      if (!reason) {
-        throw new Error("Leave reason is required");
-      }
+      if (reason.charAt(0) === "=") throw new Error("Invalid reason");
       if (["full", "am", "pm"].indexOf(dayPart) === -1) throw new Error("Invalid leave duration");
       if (dayPart !== "full" && startDate !== endDate) throw new Error("Half-day leave must use one date");
       if (normalizedLeaveType === "annual") {
@@ -1225,40 +1237,36 @@
       const requestId = normalizeText_(request.requestId);
       const originProtocol = normalizeText_(request.originProtocol).toLowerCase();
       const originHost = normalizeText_(request.originHost).toLowerCase();
+      const hasLatitude = normalizeText_(request.latitude) !== "";
+      const hasLongitude = normalizeText_(request.longitude) !== "";
+      const hasCoordinates = hasLatitude && hasLongitude;
+      const hasAccuracy = normalizeText_(request.accuracyMeters) !== "";
       if (!deviceUUID) {
         throw new Error("Missing device UUID");
       }
-      if (!ipAddress) {
-        throw new Error("Missing public IP");
-      }
-      if (normalizeText_(request.latitude) === "" || normalizeText_(request.longitude) === "") {
-        throw new Error("Location coordinates are required");
-      }
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      if (hasLatitude !== hasLongitude) throw new Error("Both location coordinates are required");
+      if (!ipAddress && !hasCoordinates) throw new Error("Public IP or location coordinates are required");
+      if (hasCoordinates && (!Number.isFinite(latitude) || !Number.isFinite(longitude))) {
         throw new Error("Invalid geolocation coordinates");
       }
-      if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      if (hasCoordinates && (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180)) {
         throw new Error("Invalid geolocation coordinates");
       }
-      if (normalizeText_(request.accuracyMeters) === "" || !Number.isFinite(accuracyMeters) || accuracyMeters < 0) {
-        throw new Error("Missing GPS accuracy");
-      }
+      if (hasAccuracy && (!Number.isFinite(accuracyMeters) || accuracyMeters < 0)) throw new Error("Invalid GPS accuracy");
       if (!Number.isFinite(requestTimestamp)) {
         throw new Error("Missing request timestamp");
       }
       if (!requestId) {
         throw new Error("Missing request id");
       }
-      if (accuracyMeters > runtimeConfig.maxGpsAccuracyMeters) {
-        throw new Error("GPS accuracy too low");
-      }
       if (!originProtocol) {
         throw new Error("Missing protocol metadata");
       }
       request.deviceUUID = deviceUUID;
-      request.ipAddress = ipAddress;
-      request.latitude = Number(latitude.toFixed(7));
-      request.longitude = Number(longitude.toFixed(7));
+      request.ipAddress = hasCoordinates ? "" : ipAddress;
+      request.latitude = hasCoordinates ? Number(latitude.toFixed(7)) : "";
+      request.longitude = hasCoordinates ? Number(longitude.toFixed(7)) : "";
+      request.accuracyMeters = hasAccuracy ? Math.round(accuracyMeters) : "";
       request.requestTimestamp = Math.round(requestTimestamp);
       request.requestId = requestId;
       request.originProtocol = originProtocol;
@@ -1668,7 +1676,7 @@
         if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7 || seen[weekday]) throw new Error("Invalid schedule weekday");
         if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end) || end === start) throw new Error("Invalid schedule hours");
         const span = (minutes_(end) - minutes_(start) + 1440) % 1440;
-        if (span * 6e4 > OPEN_SHIFT_MAX_MS) throw new Error("A scheduled shift cannot be longer than 16 hours");
+        if (span > 16 * 60) throw new Error("A scheduled shift cannot be longer than 16 hours");
         seen[weekday] = true;
         return { weekday, start, end };
       });
@@ -1823,7 +1831,7 @@
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date2(date + "T12:00:00Z").getTime())) throw new Error("Invalid correction date");
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error("Invalid correction time");
       if (punchType !== "in" && punchType !== "out") throw new Error("Invalid punch type");
-      if (!reason || reason.charAt(0) === "=") throw new Error("Correction reason is required");
+      if (reason.charAt(0) === "=") throw new Error("Invalid reason");
       return { date, time, punchType, reason };
     }
     function handleEmployeeSubmitCorrection_(request, runtimeConfig) {
@@ -1935,7 +1943,7 @@
       const date = normalizeText_(request.date);
       if (date && (exactDate_(date) < context.firstDay || date > context.lastDay)) throw new Error("Adjustment date must be in the report month");
       const reason = normalizeText_(request.reason);
-      if (!reason || reason.charAt(0) === "=") throw new Error("Adjustment reason is required");
+      if (reason.charAt(0) === "=") throw new Error("Invalid reason");
       const parseOptional = function(value) {
         return value === "" || value == null ? "" : Number(value);
       };
@@ -2022,6 +2030,7 @@
         return (a.createdAt + a.adjustmentId).localeCompare(b.createdAt + b.adjustmentId);
       });
       const today = Utilities.formatDate(new Date2(), "Asia/Taipei", "yyyy-MM-dd");
+      const decisions = overtimeDecisions_(runtimeConfig, context);
       const days = [], warnings = (terms.warnings || []).slice();
       const summary = { workedHours: 0, leaveHours: 0, paidLeaveHours: 0, unpaidLeaveHours: 0, creditedHours: 0, overtimeHours: 0, absenceDays: 0, overtimePay: 0, absenceDeduction: 0, payAdjustment: 0, baseSalary: terms.monthlySalary, netPay: 0 };
       for (let day = 1; day <= new Date2(context.year, context.month, 0).getDate(); day += 1) {
@@ -2064,9 +2073,26 @@
             payroll.absenceDays = item.absenceDays;
           }
         });
+        const overtimeInputs = [
+          workedHours,
+          coverage.leaveHours,
+          shiftPairing.shifts.filter(function(shift) {
+            return shift.startDate === date && shift.status === "closed";
+          }),
+          legacyDay ? dayPunches : [],
+          dayLeaves.map(function(leave) {
+            return leave.requestId;
+          }),
+          dayAdjustments.filter(function(item) {
+            return item.workHours !== null;
+          }).map(function(item) {
+            return item.adjustmentId;
+          })
+        ];
+        const overtime = reviewDailyOvertime_(payroll, overtimeInputs, decisions[date] || []);
         const payAdjustment = sumPayAdjustments_(dayAdjustments);
         delete payroll.dayPay;
-        days.push(Object.assign({ date, weekday, scheduledHours, punches: dayPunches, leaveType: coverage.leaveSegments.map(function(item) {
+        days.push(Object.assign({ date, weekday, scheduledHours, punches: dayPunches, overtime, leaveType: coverage.leaveSegments.map(function(item) {
           return item.leaveType;
         }).join(" + "), leaveDayPart: coverage.leaveSegments.map(function(item) {
           return item.dayPart;
@@ -2087,7 +2113,13 @@
     }
     function handleAdminGetMonthlyReport_(request, runtimeConfig) {
       requireAdminSession_(request);
-      return jsonResponse_(true, "Monthly report loaded", { report: buildMonthlyReport_(request, runtimeConfig) });
+      const report = buildMonthlyReport_(request, runtimeConfig);
+      const payslip = latestPayslip_(runtimeConfig, report.employeeId, report.year, report.month);
+      return jsonResponse_(true, "Monthly report loaded", {
+        report,
+        payslipRevision: sha256Hex_(JSON.stringify(payslipSnapshot_(report))),
+        publishedAt: payslip ? payslip.publishedAt : ""
+      });
     }
     function csvCell_(value) {
       let text = String(value == null ? "" : value);
@@ -2172,6 +2204,27 @@
     function employeeCredential_(employeeId) {
       const raw = PropertiesService.getScriptProperties().getProperty(EMPLOYEE_PASSWORD_PREFIX + employeeId);
       return raw ? JSON.parse(raw) : null;
+    }
+    function handleAdminResetEmployeePassword_(request, runtimeConfig) {
+      const admin = requireAdminSession_(request);
+      const employeeId = normalizeText_(request.employeeId);
+      if (!employeeId) throw new Error("Employee ID is required");
+      return integrityLock_(function() {
+        const employee = employeeRows_(runtimeConfig).find(function(item) {
+          return item.employeeId === employeeId && item.status === "active";
+        });
+        if (!employee) throw new Error("Active employee not found");
+        const properties = PropertiesService.getScriptProperties();
+        properties.deleteProperty(EMPLOYEE_SESSION_PREFIX + employeeId);
+        properties.deleteProperty(EMPLOYEE_LOGIN_GUARD_PREFIX + employeeId);
+        properties.deleteProperty(EMPLOYEE_PASSWORD_PREFIX + employeeId);
+        appendAuditLogSafe_(runtimeConfig, {
+          eventType: "employee_password_reset",
+          username: admin,
+          detail: "Employee ID: " + employeeId
+        });
+        return jsonResponse_(true, "Password reset. The employee can set a new password on their registered device.");
+      });
     }
     function handleEmployeeSetupPassword_(request, runtimeConfig) {
       return integrityLock_(function() {
@@ -2582,6 +2635,7 @@
           employeeName: normalizeText_(row[1]),
           deviceUUID: normalizeText_(row[2]),
           employeeId: normalizeText_(row[8]),
+          ipAddress: normalizeText_(row[3]),
           locationStatus: normalizeText_(row[4]),
           latitude: row[5] == null ? "" : row[5],
           longitude: row[6] == null ? "" : row[6],
@@ -2886,7 +2940,7 @@
       if (explicit[0].punchType === "out" || explicit[explicit.length - 1].punchType === "in") warnings.push("Incomplete punch pair requires review");
       return warnings;
     }
-    const OPEN_SHIFT_MAX_MS = 16 * 60 * 60 * 1e3;
+    const OPEN_SHIFT_MAX_MS = 24 * 60 * 60 * 1e3;
     function employeeShiftState_(runtimeConfig, employeeId, now) {
       return shiftStateFromPunches_(effectivePunches_(runtimeConfig, employeeId), now);
     }
@@ -2897,13 +2951,17 @@
       });
       const last = typed[typed.length - 1];
       if (!last || last.punchType !== "in") return closed;
-      const startedMs = Date2.parse(last.date + "T" + last.time + ":00+08:00");
+      const startedMs = recordedPunchMs_(last);
       if (!isFinite(startedMs)) return closed;
       const expired = now.getTime() - startedMs > OPEN_SHIFT_MAX_MS;
       return { isOpen: !expired, startedAt: new Date2(startedMs).toISOString(), missingClockOut: expired };
     }
     function punchInstantMs_(punch) {
       return Date2.parse(punch.date + "T" + punch.time + ":00+08:00");
+    }
+    function recordedPunchMs_(punch) {
+      const timestamp = Date2.parse(punch.timestamp);
+      return Number.isFinite(timestamp) ? timestamp : punchInstantMs_(punch);
     }
     function addDays_(date, offset) {
       return new Date2(new Date2(date + "T12:00:00Z").getTime() + offset * 864e5).toISOString().slice(0, 10);
@@ -2937,7 +2995,7 @@
           warnings.push({ date: item.punch.date, text: "Clock-out at " + item.punch.time + " has no matching clock-in" });
           return;
         }
-        if (item.ms - open.ms > OPEN_SHIFT_MAX_MS) {
+        if (recordedPunchMs_(item.punch) - recordedPunchMs_(open.punch) > OPEN_SHIFT_MAX_MS) {
           missing(open);
           warnings.push({ date: item.punch.date, text: "Clock-out at " + item.punch.time + " has no matching clock-in" });
         } else {
@@ -2946,7 +3004,7 @@
         open = null;
       });
       if (open) {
-        if (nowMs - open.ms > OPEN_SHIFT_MAX_MS) missing(open);
+        if (nowMs - recordedPunchMs_(open.punch) > OPEN_SHIFT_MAX_MS) missing(open);
         else shifts.push(shiftFrom(open, null, "open"));
       }
       return { shifts, warnings };
@@ -3004,8 +3062,8 @@
       })[0];
       if (before && before.type === correction.punchType && instant - before.ms <= OPEN_SHIFT_MAX_MS) throw new Error("Punch conflict: consecutive " + correction.punchType + " events");
       if (after && after.type === correction.punchType && after.ms - instant <= OPEN_SHIFT_MAX_MS) throw new Error("Punch conflict: consecutive " + correction.punchType + " events");
-      if (correction.punchType === "out" && before && before.type === "in" && instant - before.ms > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 16 hours");
-      if (correction.punchType === "in" && after && after.type === "out" && after.ms - instant > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 16 hours");
+      if (correction.punchType === "out" && before && before.type === "in" && instant - before.ms > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 24 hours");
+      if (correction.punchType === "in" && after && after.type === "out" && after.ms - instant > OPEN_SHIFT_MAX_MS) throw new Error("A shift cannot be longer than 24 hours");
     }
     function requireValidPunches_(punches) {
       const conflict = punchWarnings_(punches).filter(function(warning) {
@@ -3047,7 +3105,7 @@
     function handleAdminRevokeCorrection_(request, runtimeConfig) {
       const admin = requireAdminSession_(request);
       const reason = normalizeText_(request.reason);
-      if (!reason || reason.charAt(0) === "=") throw new Error("Revocation reason is required");
+      if (reason.charAt(0) === "=") throw new Error("Invalid reason");
       const submissionId = correctionSubmissionId_(request);
       return integrityLock_(function() {
         const history = correctionRows_(runtimeConfig);
@@ -3066,6 +3124,98 @@
         appendAuditLogSafe_(runtimeConfig, { eventType: "CORRECTION_REVOKED", username: admin, detail: "RequestID=" + correction.requestId + " Reason=" + reason });
         return jsonResponse_(true, "Correction revoked", { requestId: correction.requestId, status: "revoked", warnings: punchWarnings_(effectivePunches_(runtimeConfig, correction.employeeId, correction.date)) });
       });
+    }
+    const OVERTIME_SHEET = "OvertimeDecisions";
+    const PAYSLIP_SHEET = "Payslips";
+    function payReviewRows_(config, name, width) {
+      const sheet = getSheetIfExists_(config, name);
+      return sheet && sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues() : [];
+    }
+    function overtimeDecisions_(config, context) {
+      const employeeId = context.employee.employeeId;
+      const byDate = {};
+      payReviewRows_(config, OVERTIME_SHEET, 8).forEach(function(row) {
+        const date = sheetDate_(row[1]);
+        if (row[0] !== employeeId || date < context.firstDay || date > context.lastDay) return;
+        if (!byDate[date]) byDate[date] = [];
+        byDate[date].unshift({
+          revision: row[2],
+          hours: Number(row[3]),
+          status: row[4],
+          reason: row[5],
+          reviewedBy: row[6],
+          reviewedAt: sheetTimestamp_(row[7])
+        });
+      });
+      return byDate;
+    }
+    function reviewDailyOvertime_(payroll, inputs, decisions) {
+      const hours = payroll.overtimeHours;
+      const revision = hours ? sha256Hex_(JSON.stringify([hours, inputs])) : "";
+      const decision = decisions[0];
+      const status = !hours ? "" : decision && decision.revision === revision ? decision.status : "pending";
+      if (status !== "approved") {
+        payroll.overtimeHours = 0;
+        payroll.overtimePay = 0;
+        if (hours) payroll.creditedHours = 8;
+      }
+      return { hours, revision, status, history: decisions };
+    }
+    function handleAdminReviewOvertime_(request, config) {
+      const admin = requireAdminSession_(request);
+      const status = normalizeText_(request.status);
+      const reason = normalizeText_(request.reason);
+      if (status !== "approved" && status !== "rejected") throw new Error("Invalid overtime decision");
+      if (reason.charAt(0) === "=") throw new Error("Invalid reason");
+      return integrityLock_(function() {
+        const report = buildMonthlyReport_(request, config);
+        const day = report.days.find(function(item) {
+          return item.date === request.date;
+        });
+        if (!day || !day.overtime.hours || day.overtime.revision !== request.revision) {
+          throw new Error("Overtime has changed. Refresh the report and review the revised hours.");
+        }
+        if (day.overtime.status === status) return jsonResponse_(true, "Overtime already reviewed");
+        if (day.overtime.status !== "pending") throw new Error("Overtime has already been reviewed");
+        getOrCreateSheet_(config, OVERTIME_SHEET, ["Employee ID", "Date", "Revision", "Hours", "Status", "Reason", "Admin", "Reviewed At"]).appendRow([report.employeeId, day.date, day.overtime.revision, day.overtime.hours, status, reason, admin, new Date2().toISOString()]);
+        return jsonResponse_(true, "Overtime reviewed");
+      });
+    }
+    function payslipSnapshot_(report) {
+      return {
+        employeeName: report.employeeName,
+        year: report.year,
+        month: report.month,
+        summary: report.summary
+      };
+    }
+    function latestPayslip_(config, employeeId, year, month) {
+      const row = payReviewRows_(config, PAYSLIP_SHEET, 6).reverse().find(function(item) {
+        return item[0] === employeeId && Number(item[1]) === year && Number(item[2]) === month;
+      });
+      return row ? Object.assign(JSON.parse(row[3]), { publishedAt: sheetTimestamp_(row[5]) }) : null;
+    }
+    function handleAdminPublishPayslip_(request, config) {
+      const admin = requireAdminSession_(request);
+      return integrityLock_(function() {
+        const report = buildMonthlyReport_(request, config);
+        const snapshot = payslipSnapshot_(report);
+        const content = JSON.stringify(snapshot);
+        if (request.revision !== sha256Hex_(content)) throw new Error("Payroll has changed. Refresh the report before publishing.");
+        const existing = latestPayslip_(config, report.employeeId, report.year, report.month);
+        if (existing && JSON.stringify(payslipSnapshot_(existing)) === content) {
+          return jsonResponse_(true, "Payslip already published", { publishedAt: existing.publishedAt });
+        }
+        const publishedAt = new Date2().toISOString();
+        getOrCreateSheet_(config, PAYSLIP_SHEET, ["Employee ID", "Year", "Month", "Snapshot", "Admin", "Published At"]).appendRow([report.employeeId, report.year, report.month, content, admin, publishedAt]);
+        return jsonResponse_(true, "Payslip published", { publishedAt });
+      });
+    }
+    function handleEmployeeGetPayslip_(request, config) {
+      const employee = requireEmployeeSession_(request, config);
+      const year = Number(request.year), month = Number(request.month);
+      if (!Number.isInteger(year) || year < 2e3 || year > 2099 || !Number.isInteger(month) || month < 1 || month > 12) throw new Error("Invalid payslip month");
+      return jsonResponse_(true, "Payslip loaded", { payslip: latestPayslip_(config, employee.employeeId, year, month) });
     }
     const REQUESTS_STATUS_FILTERS = ["pending", "approved", "rejected", "all"];
     function leaveAsRequest_(leave) {
@@ -3218,7 +3368,7 @@
     }
     function termReason_(request) {
       const reason = normalizeText_(request.reason || request.termsReason);
-      if (!reason || reason.charAt(0) === "=") throw new Error("A reason is required for employment term changes");
+      if (reason.charAt(0) === "=") throw new Error("Invalid reason");
       return reason;
     }
     function defaultSalaryDate_() {

@@ -102,6 +102,7 @@ function doPost(e) {
     }
 
     const additionalActions = {
+      adminResetEmployeePassword: handleAdminResetEmployeePassword_,
       employeeSetupPassword: handleEmployeeSetupPassword_,
       employeeLogin: handleEmployeeLogin_,
       employeeLogout: handleEmployeeLogout_,
@@ -124,6 +125,9 @@ function doPost(e) {
       adminPreviewMigration: handleAdminPreviewMigration_,
       adminApplyMigration: handleAdminApplyMigration_,
       adminGetMonthlyReport: handleAdminGetMonthlyReport_,
+      adminReviewOvertime: handleAdminReviewOvertime_,
+      adminPublishPayslip: handleAdminPublishPayslip_,
+      employeeGetPayslip: handleEmployeeGetPayslip_,
       adminSaveMonthlyAdjustment: handleAdminSaveMonthlyAdjustment_,
       adminExportMonthlyCsv: handleAdminExportMonthlyCsv_
     };
@@ -166,7 +170,7 @@ function handlePunch_(request, runtimeConfig) {
   validatePunchRequest_(request, runtimeConfig);
   requireFreshRequest_(request, "punch", DEFAULT_CONFIG.REQUEST_FRESHNESS_WINDOW_MS);
 
-  const locationStatus = request.ipAddress === runtimeConfig.officeStaticIp ? "Office" : "Remote/Field";
+  const locationStatus = request.ipAddress && request.ipAddress === runtimeConfig.officeStaticIp ? "Office" : request.ipAddress ? "Remote/Field" : "Coordinates recorded";
   const serverTime = new Date();
   let employeeName;
   const punchType = normalizeText_(request.punchType).toLowerCase();
@@ -352,6 +356,16 @@ function handleAdminUpdateConfig_(request, runtimeConfig) {
 
 function handleAdminGetLogs_(request, runtimeConfig) {
   requireAdminSession_(request);
+  if (request.year != null || request.month != null || request.employeeId) {
+    const year = Number(request.year), month = Number(request.month);
+    if (!Number.isInteger(year) || year < 2000 || year > 2099 || !Number.isInteger(month) || month < 1 || month > 12) throw new Error("Invalid attendance month");
+    const period = year + "-" + pad2_(month);
+    const employeeId = normalizeText_(request.employeeId);
+    const logs = attendanceRows_(runtimeConfig).filter(function (row) {
+      return row.date.slice(0, 7) === period && (!employeeId || row.employeeId === employeeId);
+    }).reverse();
+    return jsonResponse_(true, "Logs loaded", { logs: logs });
+  }
   const limit = sanitizeLimit_(request.limit);
   const sheet = getSheetIfExists_(runtimeConfig, runtimeConfig.logSheetName);
   if (!sheet) {
@@ -649,9 +663,7 @@ function validateLeaveRequest_(request) {
   if (endDate < startDate) {
     throw new Error("End date cannot be before start date");
   }
-  if (!reason) {
-    throw new Error("Leave reason is required");
-  }
+  if (reason.charAt(0) === "=") throw new Error("Invalid reason");
   if (["full", "am", "pm"].indexOf(dayPart) === -1) throw new Error("Invalid leave duration");
   if (dayPart !== "full" && startDate !== endDate) throw new Error("Half-day leave must use one date");
   if (normalizedLeaveType === "annual") {
@@ -945,7 +957,7 @@ function validatePunchRequest_(request, runtimeConfig) {
   }
 
   request.deviceUUID = deviceUUID;
-  request.ipAddress = ipAddress;
+  request.ipAddress = hasCoordinates ? "" : ipAddress;
   request.latitude = hasCoordinates ? Number(latitude.toFixed(7)) : "";
   request.longitude = hasCoordinates ? Number(longitude.toFixed(7)) : "";
   request.accuracyMeters = hasAccuracy ? Math.round(accuracyMeters) : "";
@@ -1389,7 +1401,7 @@ function validateScheduleDays_(days) {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end) || end === start) throw new Error("Invalid schedule hours");
     // An end earlier than the start means the Schedule day runs past midnight into the next morning.
     const span = (minutes_(end) - minutes_(start) + 1440) % 1440;
-    if (span * 60000 > OPEN_SHIFT_MAX_MS) throw new Error("A scheduled shift cannot be longer than 16 hours");
+    if (span > 16 * 60) throw new Error("A scheduled shift cannot be longer than 16 hours");
     seen[weekday] = true;
     return { weekday: weekday, start: start, end: end };
   });
@@ -1538,7 +1550,7 @@ function validateCorrection_(request) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date + "T12:00:00Z").getTime())) throw new Error("Invalid correction date");
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error("Invalid correction time");
   if (punchType !== "in" && punchType !== "out") throw new Error("Invalid punch type");
-  if (!reason || reason.charAt(0) === "=") throw new Error("Correction reason is required");
+  if (reason.charAt(0) === "=") throw new Error("Invalid reason");
   return { date: date, time: time, punchType: punchType, reason: reason };
 }
 
@@ -1640,7 +1652,7 @@ function handleAdminSaveMonthlyAdjustment_(request, runtimeConfig) {
   const date = normalizeText_(request.date);
   if (date && (exactDate_(date) < context.firstDay || date > context.lastDay)) throw new Error("Adjustment date must be in the report month");
   const reason = normalizeText_(request.reason);
-  if (!reason || reason.charAt(0) === "=") throw new Error("Adjustment reason is required");
+  if (reason.charAt(0) === "=") throw new Error("Invalid reason");
   const parseOptional = function (value) { return value === "" || value == null ? "" : Number(value); };
   const workHours = parseOptional(request.workHours);
   const absenceDays = parseOptional(request.absenceDays);
@@ -1708,6 +1720,7 @@ function buildMonthlyReport_(request, runtimeConfig) {
   shiftPairing.warnings.forEach(function (warning) { if (!shiftWarnings[warning.date]) shiftWarnings[warning.date]=[]; shiftWarnings[warning.date].push(warning.text); });
   const adjustments=adjustmentRows_(runtimeConfig,context).sort(function (a,b) { return (a.createdAt + a.adjustmentId).localeCompare(b.createdAt + b.adjustmentId); });
   const today=Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd');
+  const decisions = overtimeDecisions_(runtimeConfig, context);
   const days=[], warnings=(terms.warnings || []).slice();
   const summary={workedHours:0,leaveHours:0,paidLeaveHours:0,unpaidLeaveHours:0,creditedHours:0,overtimeHours:0,absenceDays:0,overtimePay:0,absenceDeduction:0,payAdjustment:0,baseSalary:terms.monthlySalary,netPay:0};
   for (let day=1;day<=new Date(context.year,context.month,0).getDate();day+=1) {
@@ -1731,9 +1744,17 @@ function buildMonthlyReport_(request, runtimeConfig) {
     dayAdjustments.forEach(function (item) { if (item.workHours !== null) workedHours=item.workHours; });
     const payroll=calculateDailyPayroll_(Object.assign({weekday:weekday,workedHours:workedHours,monthlySalary:terms.monthlySalary,scheduledHours:date>today ? 0 : scheduledHours},coverage));
     dayAdjustments.forEach(function (item) { if (item.absenceDays !== null) { payroll.absenceDeduction+=(item.absenceDays-payroll.absenceDays)*terms.monthlySalary/26; payroll.absenceDays=item.absenceDays; } });
+    const overtimeInputs = [
+      workedHours, coverage.leaveHours,
+      shiftPairing.shifts.filter(function (shift) { return shift.startDate === date && shift.status === "closed"; }),
+      legacyDay ? dayPunches : [],
+      dayLeaves.map(function (leave) { return leave.requestId; }),
+      dayAdjustments.filter(function (item) { return item.workHours !== null; }).map(function (item) { return item.adjustmentId; })
+    ];
+    const overtime = reviewDailyOvertime_(payroll, overtimeInputs, decisions[date] || []);
     const payAdjustment=sumPayAdjustments_(dayAdjustments);
     delete payroll.dayPay;
-    days.push(Object.assign({date:date,weekday:weekday,scheduledHours:scheduledHours,punches:dayPunches,leaveType:coverage.leaveSegments.map(function (item) { return item.leaveType; }).join(' + '),leaveDayPart:coverage.leaveSegments.map(function (item) { return item.dayPart; }).join(' + '),leaveSegments:coverage.leaveSegments,payAdjustment:payAdjustment,scheduleVersionId:dailyTerms.versionId,scheduleGroupId:dailyTerms.groupId,warnings:dayWarnings},payroll));
+    days.push(Object.assign({date:date,weekday:weekday,scheduledHours:scheduledHours,punches:dayPunches,overtime:overtime,leaveType:coverage.leaveSegments.map(function (item) { return item.leaveType; }).join(' + '),leaveDayPart:coverage.leaveSegments.map(function (item) { return item.dayPart; }).join(' + '),leaveSegments:coverage.leaveSegments,payAdjustment:payAdjustment,scheduleVersionId:dailyTerms.versionId,scheduleGroupId:dailyTerms.groupId,warnings:dayWarnings},payroll));
     ['workedHours','leaveHours','paidLeaveHours','unpaidLeaveHours','creditedHours','overtimeHours','absenceDays','overtimePay','absenceDeduction'].forEach(function (key) { summary[key]+=payroll[key]; });
     summary.payAdjustment+=payAdjustment;
   }
@@ -1745,7 +1766,13 @@ function buildMonthlyReport_(request, runtimeConfig) {
 
 function handleAdminGetMonthlyReport_(request, runtimeConfig) {
   requireAdminSession_(request);
-  return jsonResponse_(true, "Monthly report loaded", { report: buildMonthlyReport_(request, runtimeConfig) });
+  const report = buildMonthlyReport_(request, runtimeConfig);
+  const payslip = latestPayslip_(runtimeConfig, report.employeeId, report.year, report.month);
+  return jsonResponse_(true, "Monthly report loaded", {
+    report: report,
+    payslipRevision: sha256Hex_(JSON.stringify(payslipSnapshot_(report))),
+    publishedAt: payslip ? payslip.publishedAt : ""
+  });
 }
 
 function csvCell_(value) {
