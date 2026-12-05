@@ -27,7 +27,7 @@ const punchBody = (n, token, punchType, extra = {}) => ({
 
 before(() => {
   const rows = Array.from({ length: 14 }, (_, n) => n);
-  db(`truncate app.employees, app.device_bindings, app.punches, app.sessions, app.login_guards, app.request_nonces, app.admin_credential, app.audit_logs cascade;
+  db(`truncate app.employees, app.device_bindings, app.punches, app.sessions, app.login_guards, app.request_nonces, app.admin_credential, app.audit_logs, app.settings cascade;
     insert into app.employees (employee_id, name) values ${rows.map(n => `('e${n}','Worker ${n}')`)};
     insert into app.device_bindings (employee_id, device_uuid) values ${rows.map(n => `('e${n}','device-${n}')`)};
     insert into app.employee_credentials values ${rows.filter(n => n !== 13).map(n => `('e${n}','scrypt-sha256-v1','${SALT}','${HASH}')`)};
@@ -78,13 +78,14 @@ test('an open shift older than 24 hours no longer counts', async () => {
 });
 
 test('ten employees punch at once and a double tap records one punch', async () => {
-  const people = [5, 6, 7, 8, 9, 10];
+  const people = [0, 1, 2, 5, 6, 7, 8, 9, 10, 12];
   const tokens = [];
   for (const n of people) tokens.push((await signIn(n)).token);
   const together = await Promise.all(people.map((n, i) => post(punchBody(n, tokens[i], 'in'))));
   assert.deepEqual(together.map(r => r.message), people.map(() => 'Punch success'));
   db(`delete from app.punches where employee_id = 'e5'`);
-  const double = await Promise.all([post(punchBody(5, tokens[0], 'in')), post(punchBody(5, tokens[0], 'in'))]);
+  const token = tokens[people.indexOf(5)];
+  const double = await Promise.all([post(punchBody(5, token, 'in')), post(punchBody(5, token, 'in'))]);
   assert.equal(double.filter(r => r.ok).length, 1, JSON.stringify(double));
   assert.equal(db(`select count(*) from app.punches where employee_id = 'e5'`), '1');
 });
@@ -103,6 +104,41 @@ test('password setup and administrator reset', async () => {
   assert.equal((await post({ action: 'adminResetEmployeePassword', employeeId: 'e13', token: session.token })).ok, false);
   assert.equal((await post({ action: 'adminResetEmployeePassword', employeeId: 'e13', token })).ok, true);
   assert.equal((await post({ action: 'employeeResolveSession', ...device(13), employeeToken: session.token })).requiresPasswordSetup, true);
+});
+
+test('parallel reviews and submissions cannot both succeed against the same state', async () => {
+  const admin = (await post({ action: 'adminLogin', username: 'admin', password: 'admin-secret' })).token;
+  db(`insert into app.salary_history (version_id, employee_id, effective_date, amount) values ('s12','e12','2026-01-01',3000);
+    insert into app.schedule_versions (version_id, group_id, effective_date, days) select 'v12', group_id, '2026-01-01', days from app.schedule_groups where group_id = 'mon-fri' on conflict do nothing;
+    insert into app.schedule_assignments (version_id, employee_id, effective_date, schedule_version_id, group_id) values ('a12','e12','2026-01-01','v12','mon-fri')`);
+  const { token } = await signIn(12);
+  const leave = requestId => post({ action: 'submitLeave', ...device(12), employeeToken: token, requestId, requestTimestamp: Date.now(),
+    leaveType: 'personal', startDate: '2026-10-05', endDate: '2026-10-05', reason: '' });
+  assert.equal((await leave('overlap-1')).ok, true);
+  assert.equal((await leave('overlap-2')).ok, true);
+  const reviews = await Promise.all(['overlap-1', 'overlap-2'].map(requestId => post({ action: 'adminUpdateLeaveStatus', token: admin, requestId, status: 'approved' })));
+  assert.equal(reviews.filter(r => r.ok).length, 1, JSON.stringify(reviews));
+
+  const entry = { action: 'adminAddCorrection', token: admin, employeeId: 'e12', date: '2026-09-01', time: '09:00', punchType: 'in', submissionId: 'parallel-1' };
+  const both = await Promise.all([post(entry), post(entry)]);
+  assert.deepEqual(both.map(r => r.ok), [true, true], JSON.stringify(both));
+  assert.equal(db(`select count(*) from app.correction_requests where submission_id = 'parallel-1'`), '1');
+
+  const saves = await Promise.all(['device-new-1', 'device-new-2'].map(deviceUUID => post({ action: 'adminSaveEmployee', token: admin, name: 'Same Name', deviceUUID })));
+  assert.equal(saves.filter(r => r.ok).length, 1, JSON.stringify(saves));
+});
+
+test('a leave that is not recorded leaves no proof file behind', async () => {
+  const objects = () => db(`select count(*) from storage.objects where bucket_id = 'leave-evidence'`);
+  const { token } = await signIn(2);
+  const leave = () => post({ action: 'submitLeave', ...device(2), employeeToken: token, requestId: 'proof-1', requestTimestamp: Date.now(),
+    leaveType: 'sick', startDate: '2026-10-06', endDate: '2026-10-06', reason: '', evidenceDataUrl: 'data:application/pdf;base64,JVBERg==' });
+  const before = Number(objects());
+  assert.equal((await leave()).ok, true);
+  assert.equal(Number(objects()), before + 1);
+  db(`delete from app.request_nonces`);
+  assert.equal((await leave()).message, 'Unknown server error'); // same request ID: refused by the database
+  assert.equal(Number(objects()), before + 1);
 });
 
 test('public endpoints and unknown actions', async () => {

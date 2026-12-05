@@ -1,11 +1,17 @@
 // TapIn API. Keeps the request and response contract of gas/Code.gs so the website only changes URL.
-// Ported so far: server time, public config, employee and admin sign-in, and punching.
+// Sign-in and punching are implemented here; everything else goes through business.ts.
 import postgres from "npm:postgres@3.4.5";
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { isBusinessAction, runBusinessAction } from "./business.ts";
 import { businessDateTime, Punch, requireValidDay, shiftState, text, UserError, validatePunch } from "./rules.ts";
 
-const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 3 });
+const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, {
+  prepare: false,
+  max: 3,
+  // json is passed through as text, so stored documents keep their exact form.
+  types: { rawJson: { to: 114, from: [114], serialize: (x: string) => x, parse: (x: string) => x } },
+});
 // deno-lint-ignore no-explicit-any
 type Db = any; // the pool or a transaction
 // deno-lint-ignore no-explicit-any
@@ -150,7 +156,7 @@ async function requirePunchSequence(db: Db, employeeId: string, punchType: strin
 // ---- Actions ----
 
 async function settings(db: Db) {
-  const rows = await db`select key, value from app.settings`;
+  const rows = await db`select key, value #>> '{}' as value from app.settings`;
   const values = Object.fromEntries(rows.map((row: Body) => [row.key, row.value]));
   return {
     officeStaticIp: text(values.office_static_ip) || "203.0.113.10",
@@ -161,19 +167,26 @@ async function settings(db: Db) {
 const ok = (message: string, extra: Body = {}) => ({ ok: true, message, ...extra });
 const fail = (message: string) => ({ ok: false, message });
 
+// Committed on its own: a request ID stays used even if the action is then refused.
+async function requireFresh(action: string, body: Body, maxAgeMs: number) {
+  const requestId = text(body.requestId);
+  const requestTime = Number(body.requestTimestamp);
+  if (!requestId || !Number.isFinite(requestTime)) throw new UserError("Invalid request metadata");
+  if (Math.abs(Date.now() - requestTime) > maxAgeMs) throw new UserError("Request expired");
+  await sql`delete from app.request_nonces where expires_at <= now()`;
+  const [fresh] = await sql`
+    insert into app.request_nonces as n (nonce, expires_at)
+    values (${action + ":" + requestId}, ${new Date(Date.now() + maxAgeMs)})
+    on conflict (nonce) do update set expires_at = excluded.expires_at where n.expires_at <= now()
+    returning 1`;
+  if (!fresh) throw new UserError("Duplicated request");
+}
+
 async function punch(body: Body) {
   await requireEmployee(sql, body);
   const request = validatePunch(body);
 
-  const requestTime = Number(body.requestTimestamp);
-  if (Math.abs(Date.now() - requestTime) > FRESHNESS_MS) throw new UserError("Request expired");
-  // Committed on its own: a request ID stays used even if the punch below is refused.
-  const [fresh] = await sql`
-    insert into app.request_nonces as n (nonce, expires_at)
-    values (${"punch:" + text(body.requestId)}, ${new Date(Date.now() + FRESHNESS_MS)})
-    on conflict (nonce) do update set expires_at = excluded.expires_at where n.expires_at <= now()
-    returning 1`;
-  if (!fresh) throw new UserError("Duplicated request");
+  await requireFresh("punch", body, FRESHNESS_MS);
 
   const punchType = text(body.punchType).toLowerCase();
   if (punchType !== "in" && punchType !== "out") throw new UserError("Punch type must be in or out");
@@ -359,8 +372,12 @@ Deno.serve(async (request) => {
       throw new UserError("Body must be valid JSON");
     }
     const action = text(body.action) || "punch";
-    if (!Object.hasOwn(actions, action)) return respond(fail("Unsupported action"));
-    return respond(await actions[action](body));
+    if (Object.hasOwn(actions, action)) return respond(await actions[action](body));
+    if (isBusinessAction(action)) {
+      const auth = { admin: requireAdmin, employee: requireEmployee, fresh: requireFresh };
+      return respond(await runBusinessAction(sql, auth, action, body));
+    }
+    return respond(fail("Unsupported action"));
   } catch (error) {
     if (error instanceof UserError) return respond(fail(error.message));
     // Database and runtime errors are logged, never sent to the browser.
