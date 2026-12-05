@@ -217,6 +217,18 @@ test('schedule changes, employment terms, config and archiving', async () => {
   await both({ action: 'adminSaveEmployee', name: 'Dee', deviceUUID: 'd2' }, { label: 'device reused after archive' });
 });
 
+test('a cleared Device ID is free again', async () => {
+  const added = await both({ action: 'adminSaveEmployee', name: 'Eve', deviceUUID: 'd-eve' });
+  old.ids.Eve = added.old.employee.employeeId;
+  next.ids.Eve = added.new.employee.employeeId;
+  await both(s => ({ action: 'adminSaveEmployee', employeeId: s.ids.Eve, name: 'Eve', deviceUUID: '' }), { label: 'clear device' });
+  await both({ action: 'adminGetEmployees' }, { label: 'list after clearing' });
+  await both({ action: 'adminSaveEmployee', name: 'Fay', deviceUUID: 'd-eve' }, { label: 'give the cleared device to someone else' });
+  // Archiving someone who has no device must not bring the old one back.
+  await both(s => ({ action: 'adminDeleteEmployee', employeeId: s.ids.Eve }));
+  await both({ action: 'adminGetEmployees', status: 'all' }, { label: 'list after archiving' });
+});
+
 test('private actions refuse the wrong caller', async () => {
   for (const action of ['adminGetEmployees', 'adminGetMonthlyReport', 'adminGetLeaveEvidence', 'adminSaveEmployee']) {
     const answer = await post({ action, token: next.tokens.d1, employeeToken: next.tokens.d1, deviceUUID: 'd1', requestId: 'sick-2' });

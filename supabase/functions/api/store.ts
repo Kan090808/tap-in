@@ -23,9 +23,11 @@ const TABLES: Table[] = [
     sheet: "Employees", table: "app.employees", key: "employee_id",
     columns: [
       ...cols("name phone email"),
-      // The current Device ID lives in the bindings; an archived employee shows the last one.
+      // The current Device ID is the open binding. An archived employee still shows the one that archiving closed;
+      // a binding the administrator cleared or replaced earlier must not come back.
       ["device_uuid", "readonly", `coalesce((select b.device_uuid from app.device_bindings b where b.employee_id = t.employee_id
-        order by (b.ended_at is null) desc, b.seq desc limit 1), '')`],
+        and (b.ended_at is null or (t.status = 'archived' and b.ended_at >= t.archived_at))
+        order by b.seq desc limit 1), '')`],
       ...cols("employee_id schedule_group_id monthly_salary:num status archived_at:ts archived_by"),
     ],
   },
