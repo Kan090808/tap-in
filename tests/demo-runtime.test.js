@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 const { webcrypto } = require('node:crypto');
 const { buildDemo } = require('../scripts/build-demo.cjs');
 
@@ -12,11 +13,14 @@ function storage() {
     setItem(key, value) { if (this.blocked) throw new Error('QuotaExceededError'); data.set(key, String(value)); },
     removeItem(key) { if (this.blocked) throw new Error('Storage disabled'); data.delete(key); } };
 }
-function browser(localStorage = storage()) {
+function browser(localStorage = storage(), now) {
   const context = vm.createContext({ localStorage, crypto: webcrypto, console, TextEncoder, TextDecoder,
     btoa: value => Buffer.from(value, 'binary').toString('base64'), atob: value => Buffer.from(value, 'base64').toString('binary'),
     fetch() { throw new Error('Demo attempted network access'); }, XMLHttpRequest() { throw new Error('Demo attempted network access'); } });
   context.window = context;
+  // Pretend the demo is opened at another moment.
+  if (now) vm.runInContext(`{ const Real = Date, fixed = Real.parse('${now}'); globalThis.Date = class extends Real {
+    constructor(...args) { super(...(args.length ? args : [fixed])); } static now() { return fixed; } }; }`, context);
   vm.runInContext(bundle, context);
   const api = context.TAPIN_DEMO;
   const call = async payload => { const result = await api.request(payload); assert.equal(result.ok, true, result.message); return result; };
@@ -117,7 +121,7 @@ test('employee punch pairs advance the demo clock without ambiguous minute event
 
 test('proof, leave review, employee cancellation and correction review/revoke/replacement persist', async () => {
   const b = browser(); const f = await fixture(b);
-  const date = `${f.year}-${String(f.month).padStart(2, '0')}-28`;
+  const date = new Date(Date.UTC(f.year, f.month, 15)).toISOString().slice(0, 10);
   const proof = 'data:application/pdf;base64,JVBERi0xLjQK';
   const time = await b.call({ action: 'serverTime' });
   const requestId = crypto.randomUUID();
@@ -190,3 +194,64 @@ test('damaged persisted state reports an error without wiping; explicit reset re
   const next = await fixture(b); assert.notEqual(next.employee.employeeId, f.employee.employeeId);
   assert.equal((await b.api.request({ action: 'adminGetEmployees', token: f.token })).ok, false);
 });
+
+// First of a month, a Sunday, a month end, new year, a short February and just after midnight.
+for (const now of ['2026-12-01T09:30:00+08:00', '2026-12-06T12:00:00+08:00', '2026-12-31T23:30:00+08:00', '2027-01-01T07:00:00+08:00', '2027-03-01T15:00:00+08:00', '2026-11-18T00:10:00+08:00']) {
+  test(`sample data covers every situation when first opened at ${now}`, async () => {
+    const b = browser(storage(), now);
+    const token = await login(b);
+    const ask = (action, extra) => b.call({ action, token, ...extra });
+    const values = (list, key) => [...new Set(list.map(item => item[key]))].sort();
+    const today = now.slice(0, 10);
+    const month = offset => { const date = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 + offset, 1)); return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 }; };
+
+    const screen = await ask('adminGetToday');
+    assert.deepEqual(values(Array.from(screen.people), 'state'), ['done', 'leave', 'notIn', 'off', 'working']);
+    assert.ok(screen.counts.missingClockOuts >= 2);
+    assert.equal(screen.counts.corrections, 1);
+    assert.equal(screen.counts.leaves, 2);
+
+    const leaves = Array.from((await ask('adminGetLeaveRequests', { status: 'all' })).leaves);
+    assert.deepEqual(values(leaves, 'status'), ['approved', 'cancelled', 'pending', 'rejected']);
+    assert.deepEqual(values(leaves, 'leaveType'), ['annual', 'personal', 'sick']);
+    assert.deepEqual(values(leaves, 'dayPart'), ['am', 'full', 'pm']);
+    assert.ok(leaves.some(item => item.status === 'pending' && item.evidenceUrl), 'a proof is waiting for review');
+    const corrections = Array.from((await ask('adminGetCorrections', { status: 'all' })).corrections);
+    assert.deepEqual(values(corrections, 'status'), ['approved', 'pending', 'rejected', 'revoked']);
+    assert.ok(corrections.some(item => item.replacesRequestId));
+
+    const people = Array.from((await ask('adminGetEmployees', { status: 'all' })).employees);
+    assert.equal(people.length, 9);
+    assert.equal(people.filter(item => item.status === 'archived').length, 1);
+    assert.equal(people.filter(item => item.status === 'active' && !item.deviceUUID).length, 1);
+
+    const places = new Set(), overtime = new Set();
+    let night = false;
+    for (const person of people.filter(item => item.name !== 'Casey Wong')) {
+      for (const offset of [-1, 0]) {
+        const report = (await ask('adminGetMonthlyReport', { employeeId: person.employeeId, ...month(offset) })).report;
+        assert.equal(Array.from(report.warnings).some(text => /unverified/.test(text)), false, person.name);
+        for (const day of report.days) {
+          if (day.overtime.status) overtime.add(day.overtime.status);
+          for (const punch of day.punches) places.add(punch.locationStatus);
+          if (person.name === 'Marcus Lee' && day.punches.some(punch => punch.punchType === 'in' && punch.time === '22:00')) night = true;
+        }
+      }
+    }
+    assert.ok(['Office', 'Remote/Field', 'Coordinates recorded', 'Correction'].every(place => places.has(place)), [...places].join());
+    assert.deepEqual([...overtime].sort(), ['approved', 'pending', 'rejected']);
+    assert.ok(night, 'a shift that crosses midnight');
+
+    // The visitor: published payslips, a raise from this month, and nothing yet today.
+    const deviceUUID = b.localStorage.getItem('tapin_device_uuid');
+    const alex = people.find(item => item.deviceUUID === deviceUUID);
+    await b.call({ action: 'employeeSetupPassword', deviceUUID, password: 'employee-password', confirmPassword: 'employee-password' });
+    const employeeToken = (await b.call({ action: 'employeeLogin', deviceUUID, password: 'employee-password' })).token;
+    for (const offset of [-2, -1]) assert.ok((await b.call({ action: 'employeeGetPayslip', deviceUUID, employeeToken, ...month(offset) })).payslip, 'payslip ' + offset);
+    assert.equal((await ask('adminGetMonthlyReport', { employeeId: alex.employeeId, ...month(0) })).report.summary.baseSalary, 5600);
+    const punch = async punchType => b.call({ action: 'punch', deviceUUID, employeeToken, punchType, ipAddress: '203.0.113.10', originProtocol: 'https:', originHost: 'demo.example',
+      requestTimestamp: (await b.call({ action: 'serverTime' })).serverTimestampMs, requestId: crypto.randomUUID() });
+    await punch('in');
+    await punch('out');
+  });
+}

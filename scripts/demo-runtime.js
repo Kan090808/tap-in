@@ -36,8 +36,10 @@ function base64Encode(bytes) {
   return btoa(binary);
 }
 function base64Decode(value) { return Array.from(atob(value), character => character.charCodeAt(0)); }
+const formatters = {};
 function formatDate(date, zone, pattern) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(date).map(part => [part.type, part.value]));
+  formatters[zone] ??= new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const parts = Object.fromEntries(formatters[zone].formatToParts(date).map(part => [part.type, part.value]));
   const formats = { 'yyyy-MM-dd': `${parts.year}-${parts.month}-${parts.day}`, 'yyyy-MM': `${parts.year}-${parts.month}`, 'HH:mm': `${parts.hour}:${parts.minute}`, 'HH:mm:ss': `${parts.hour}:${parts.minute}:${parts.second}` };
   if (!own(formats, pattern)) throw new Error(`Unsupported date format: ${pattern}`);
   return formats[pattern];
@@ -154,65 +156,179 @@ function sampleProof() {
   pdf += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return `data:application/pdf;base64,${base64Encode(Array.from(new TextEncoder().encode(pdf)))}`;
 }
+// Sample data covering the situations an administrator and an employee can run into. Every date is relative to
+// the day the demo is first opened, so it is equally full on the 1st, the 28th or a Sunday.
 function seed(state, gas, clock, deviceUUID) {
   gas.setAdminCredential('admin', 'demo-password');
+  const realNow = clock.now;
   const post = request => {
     const result = decode(gas.doPost({ postData: { contents: JSON.stringify(request) } }));
-    if (!result.ok) throw new Error(`Could not initialize demo: ${result.message}`);
+    if (!result.ok) throw new Error(`Could not initialize demo (${request.action}): ${result.message}`);
     return result;
   };
-  const token = post({ action: 'adminLogin', username: 'admin', password: 'demo-password' }).token;
-  const today = formatDate(new NativeDate(clock.now), 'Asia/Taipei', 'yyyy-MM-dd');
-  const firstDay = today.slice(0, 7) + '-01';
-  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7));
-  const people = [
-    { name: 'Alex Morgan', deviceUUID, monthlySalary: 5200, scheduleGroupId: 'mon-fri', email: 'alex@example.com', phone: '+60 12 345 6789' },
-    { name: 'Jamie Chen', deviceUUID: 'demo-jamie-device', monthlySalary: 6200, scheduleGroupId: 'mon-sat', email: 'jamie@example.com', phone: '+60 12 555 0199' },
-    { name: 'Taylor Singh', deviceUUID: 'demo-taylor-device', monthlySalary: 4800, scheduleGroupId: 'mon-fri', email: 'taylor@example.com', phone: '+60 12 555 0134' },
-  ].map(person => post({ action: 'adminSaveEmployee', token, ...person, reason: 'Demo employee opening terms', scheduleEffectiveDate: firstDay, salaryEffectiveDate: firstDay, allowBackdate: true }).employee);
-  // Seed genuine punch records via doPost at historical demo instants. Never seed today's
-  // device stream, so the customer can immediately try clocking in and out.
-  const originalClock = clock.now;
-  for (const [index, person] of people.entries()) {
-    const worked = [];
-    for (let day = 1; day < Number(today.slice(8)); day++) {
-      const date = `${today.slice(0, 7)}-${String(day).padStart(2, '0')}`;
-      const weekday = new NativeDate(`${date}T12:00:00Z`).getUTCDay();
-      if (weekday === 0 || (weekday === 6 && person.scheduleGroupId === 'mon-fri')) continue;
-      worked.push(date);
-    }
-    for (const [dayIndex, date] of worked.entries()) {
-      if ((index === 0 && date.endsWith('-28')) || (index === 1 && date.endsWith('-27'))) continue;
-      if (dayIndex === 1 && index === 0) {
-        for (const [punchType, time] of [['in', '09:00'], ['out', '18:00']]) {
-          post({ action: 'adminAddCorrection', token, employeeId: person.employeeId, date, time, punchType,
-            reason: 'Demo missed device punches verified by manager', submissionId: crypto.randomUUID() });
-        }
-        continue;
-      }
-      for (const [punchType, time] of [['in', index === 1 && dayIndex === 2 ? '09:20' : '09:00'], ['out', new NativeDate(`${date}T12:00:00Z`).getUTCDay() === 6 ? '13:00' : index === 2 && dayIndex === 2 ? '20:00' : '18:00']]) {
-        clock.now = NativeDate.parse(`${date}T${time}:00+08:00`);
-        post({ action: 'punch', deviceUUID: person.deviceUUID, employeeToken: gas.createEmployeeSession_(person, person.deviceUUID).token, punchType, ipAddress: '203.0.113.10', latitude: 3.139, longitude: 101.6869, accuracyMeters: 5,
-          originProtocol: 'https', originHost: 'demo.local', requestTimestamp: clock.now, requestId: crypto.randomUUID() });
-      }
+  // A fresh sign-in each time, because the simulated clock jumps further than a session lasts.
+  const admin = request => post({ ...request, token: post({ action: 'adminLogin', username: 'admin', password: 'demo-password' }).token });
+  const own = (person, request) => post({ ...request, deviceUUID: person.deviceUUID, employeeToken: gas.createEmployeeSession_(person, person.deviceUUID).token });
+
+  const today = formatDate(new NativeDate(realNow), 'Asia/Taipei', 'yyyy-MM-dd');
+  const [hour, minute] = formatDate(new NativeDate(realNow), 'Asia/Taipei', 'HH:mm').split(':').map(Number);
+  const minutesNow = hour * 60 + minute;
+  const instant = (date, time) => NativeDate.parse(`${date}T${time}:00+08:00`);
+  const setClock = (date, time) => { clock.now = Math.min(instant(date, time), realNow); };
+  const addDays = (date, days) => new NativeDate(NativeDate.parse(`${date}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+  const weekday = date => new NativeDate(`${date}T12:00:00Z`).getUTCDay() || 7;
+  const monthOf = date => ({ year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)) });
+  const thisMonth = today.slice(0, 8) + '01';
+  const lastMonth = addDays(thisMonth, -1).slice(0, 8) + '01';
+  const start = addDays(lastMonth, -1).slice(0, 8) + '01';
+
+  // Schedules. The default groups are saved again so reports do not warn about unverified history.
+  setClock(start, '07:00');
+  const hours = (list, from, to) => list.map(day => ({ weekday: day, start: from, end: to }));
+  const groups = {};
+  const group = (key, name, days, groupId) => {
+    groups[key] = admin({ action: 'adminSaveScheduleGroup', ...(groupId ? { groupId } : {}), name, days, reason: 'Demo schedule' }).group;
+  };
+  const defaults = admin({ action: 'adminGetScheduleGroups' }).groups;
+  for (const item of defaults) group(item.groupId, item.name, item.days, item.groupId);
+  group('daily', 'Every day', [...hours([1, 2, 3, 4, 5], '09:00', '18:00'), ...hours([6, 7], '09:00', '17:00')]);
+  group('night', 'Night shift', hours([1, 2, 3, 4, 5], '22:00', '06:00'));
+  // Never includes the first day's weekday, so Today always has someone on a day off.
+  group('partTime', 'Part-time', hours([1, 3, 5].map(offset => (weekday(today) - 1 + offset) % 7 + 1), '09:00', '18:00'));
+
+  const hire = (key, name, groupKey, monthlySalary, device = `demo-${key}-device`) => {
+    const details = { name, deviceUUID: device, monthlySalary, scheduleGroupId: groups[groupKey].groupId, email: `${key}@example.com`, phone: `+60 12 555 0${100 + name.length}` };
+    const saved = admin({ action: 'adminSaveEmployee', ...details, reason: 'Demo hire' }).employee;
+    return { ...details, ...saved, key, days: groups[groupKey].days };
+  };
+  const alex = hire('alex', 'Alex Morgan', 'mon-fri', 5200, deviceUUID);
+  const jamie = hire('jamie', 'Jamie Chen', 'mon-sat', 6200);
+  const taylor = hire('taylor', 'Taylor Singh', 'mon-fri', 4800);
+  const priya = hire('priya', 'Priya Nair', 'daily', 4500);
+  const marcus = hire('marcus', 'Marcus Lee', 'night', 4200);
+  const nadia = hire('nadia', 'Nadia Rahman', 'daily', 5000);
+  const farah = hire('farah', 'Farah Aziz', 'mon-fri', 4600);
+
+  const scheduled = (person, date) => person.days.find(day => day.weekday === weekday(date));
+  const datesBetween = (from, to) => { const list = []; for (let date = from; date <= to; date = addDays(date, 1)) list.push(date); return list; };
+  // Most recent first, and old enough that an unfinished shift counts as a missing clock-out.
+  const recent = person => datesBetween(start, addDays(today, -3)).filter(date => scheduled(person, date)).reverse();
+  const lastMonthDays = person => datesBetween(lastMonth, addDays(thisMonth, -1)).filter(date => scheduled(person, date));
+
+  const config = gas.getRuntimeConfig_();
+  const record = (person, date, time, punchType, place = 'office') => gas.appendAttendanceLog_(config, {
+    timestamp: new NativeDate(instant(date, time)).toISOString(), employeeId: person.employeeId, name: person.name, deviceUUID: person.deviceUUID, punchType,
+    ipAddress: place === 'office' ? '203.0.113.10' : place === 'field' ? '198.51.100.24' : '',
+    locationStatus: { office: 'Office', field: 'Remote/Field', gps: 'Coordinates recorded' }[place],
+    latitude: place === 'gps' ? 3.139 : '', longitude: place === 'gps' ? 101.6869 : '',
+  });
+  // special: date -> [clock in, clock out]. null means nothing was recorded; no clock-out means it was forgotten.
+  function attendance(person, { from = start, to = addDays(today, -1), special = {}, place = () => 'office' } = {}) {
+    for (const date of datesBetween(from, to)) {
+      if (date in special && typeof special[date] === 'function') { special[date](); continue; }
+      const day = scheduled(person, date);
+      const times = date in special ? special[date] : day && [day.start, day.end];
+      if (!times) continue;
+      const [clockIn, clockOut] = times;
+      record(person, date, clockIn, 'in', place(date));
+      if (clockOut) record(person, clockOut < clockIn ? addDays(date, 1) : date, clockOut, 'out', place(date));
     }
   }
-  clock.now = originalClock;
-  const pendingDate = `${today.slice(0, 7)}-28`;
-  const approvedDate = `${today.slice(0, 7)}-27`;
-  function leave(person, date, leaveType, reason, evidenceDataUrl) {
+  const correct = (person, date, time, punchType, reason, extra) =>
+    admin({ action: 'adminAddCorrection', employeeId: person.employeeId, date, time, punchType, reason, submissionId: crypto.randomUUID(), ...extra }).requestId;
+
+  // Alex (the visitor): corrections in every state, one forgotten clock-out. Nothing today, so clocking in can be tried.
+  const alexDays = recent(alex);
+  const alexMissed = alexDays[1], alexRejected = alexDays[4], alexFixed = lastMonthDays(alex)[2];
+  attendance(alex, { special: {
+    [alexMissed]: ['08:55'],
+    [alexFixed]: () => { setClock(alexFixed, '19:00'); correct(alex, alexFixed, '09:00', 'in', 'Device was at home'); correct(alex, alexFixed, '18:00', 'out', 'Device was at home'); },
+  } });
+
+  // Jamie: late, absent, forgot to clock out, and two sick days (one approved, one waiting).
+  const jamieDays = recent(jamie);
+  const jamieMissed = jamieDays[1], jamiePendingSick = jamieDays[3], jamieSick = jamieDays[6], jamieAbsent = jamieDays[8], jamieLate = jamieDays[10];
+  attendance(jamie, { special: { [jamieMissed]: ['08:55'], [jamiePendingSick]: null, [jamieSick]: null, [jamieAbsent]: null, [jamieLate]: ['10:30', scheduled(jamie, jamieLate).end] } });
+
+  // Taylor: overtime to approve, reject and leave waiting; a correction that was revoked and replaced.
+  const taylorLast = lastMonthDays(taylor);
+  const overtime = [taylorLast[3], taylorLast[8], taylorLast[13]], taylorRedone = taylorLast[16], taylorExtra = recent(taylor)[0];
+  attendance(taylor, { special: {
+    ...Object.fromEntries([...overtime, taylorExtra].map(date => [date, ['09:00', '20:00']])),
+    [taylorRedone]: () => {
+      setClock(taylorRedone, '19:00');
+      correct(taylor, taylorRedone, '09:00', 'in', 'Reader was offline');
+      const wrong = correct(taylor, taylorRedone, '17:00', 'out', 'Reader was offline');
+      admin({ action: 'adminRevokeCorrection', requestId: wrong, reason: 'Wrong time entered', submissionId: crypto.randomUUID() });
+      correct(taylor, taylorRedone, '18:00', 'out', 'Time confirmed with the team lead', { replacesRequestId: wrong });
+    },
+  } });
+
+  // Priya works every day, partly away from the office. Marcus works nights. Farah left at the end of last month.
+  attendance(priya, { place: date => Number(date.slice(8)) % 7 === 0 ? 'gps' : Number(date.slice(8)) % 4 === 0 ? 'field' : 'office' });
+  attendance(marcus, { to: addDays(today, -2) });
+  const halfMorning = lastMonthDays(nadia)[9], halfAfternoon = lastMonthDays(nadia)[18];
+  attendance(nadia, { to: addDays(today, -2), special: { [halfMorning]: ['14:00', '18:00'], [halfAfternoon]: ['09:00', '13:00'] } });
+  attendance(farah, { to: addDays(thisMonth, -1) });
+
+  // Two later hires: one joined in the middle of last month, one has no phone registered yet.
+  const joined = lastMonth.slice(0, 8) + '15';
+  setClock(joined, '07:00');
+  const riley = hire('riley', 'Riley Tan', 'partTime', 3200);
+  attendance(riley, { from: joined });
+
+  // Today, relative to the current time: one person still working and one already finished.
+  const clockText = value => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+  if (minutesNow >= 5) {
+    const finishedIn = Math.max(0, Math.min(530, minutesNow - 60));
+    record(taylor, today, clockText(finishedIn), 'in');
+    record(taylor, today, clockText(Math.max(finishedIn + 1, Math.min(1080, minutesNow - 2))), 'out');
+    record(priya, today, clockText(Math.max(0, Math.min(540, minutesNow - 30))), 'in');
+  }
+
+  // Leave in every state.
+  const leave = (person, leaveType, startDate, endDate, reason, { dayPart = 'full', submitted = today, proof = leaveType === 'sick' } = {}) => {
+    setClock(submitted, '09:00');
     const requestId = crypto.randomUUID();
-    post({ action: 'submitLeave', deviceUUID: person.deviceUUID, employeeToken: gas.createEmployeeSession_(person, person.deviceUUID).token, requestId, requestTimestamp: clock.now, leaveType, startDate: date, endDate: date, dayPart: 'full', reason, evidenceDataUrl });
+    own(person, { action: 'submitLeave', requestId, requestTimestamp: clock.now, leaveType, startDate, endDate, dayPart, reason, ...(proof ? { evidenceDataUrl: sampleProof() } : {}) });
     return requestId;
+  };
+  const review = (requestId, status, reviewNote) => admin({ action: 'adminUpdateLeaveStatus', requestId, status, reviewNote });
+  leave(alex, 'annual', addDays(today, 7), addDays(today, 8), 'Family trip');
+  const dropped = leave(alex, 'annual', addDays(today, 14), addDays(today, 14), 'Moving house');
+  own(alex, { action: 'employeeCancelLeave', requestId: dropped });
+  const refused = lastMonthDays(alex)[11];
+  review(leave(alex, 'personal', refused, refused, 'Personal errand', { submitted: addDays(refused, -2) }), 'rejected', 'Team is short that day');
+  review(leave(jamie, 'sick', jamieSick, jamieSick, 'Fever', { submitted: addDays(jamieSick, 1) }), 'approved', 'Medical certificate checked');
+  leave(jamie, 'sick', jamiePendingSick, jamiePendingSick, 'Clinic visit', { submitted: addDays(jamiePendingSick, 1) });
+  review(leave(nadia, 'annual', addDays(today, -1), addDays(today, 2), 'Holiday', { submitted: addDays(today, -10) }), 'approved', 'Enjoy');
+  review(leave(nadia, 'personal', halfMorning, halfMorning, 'Bank appointment', { dayPart: 'am', submitted: addDays(halfMorning, -3) }), 'approved', '');
+  review(leave(nadia, 'sick', halfAfternoon, halfAfternoon, 'Dental treatment', { dayPart: 'pm', submitted: addDays(halfAfternoon, -3) }), 'approved', '');
+
+  // Corrections from the employee: one waiting, one rejected.
+  setClock(today, '08:00');
+  own(alex, { action: 'employeeSubmitCorrection', date: alexMissed, time: '18:00', punchType: 'out', reason: 'Forgot to clock out', submissionId: crypto.randomUUID() });
+  const early = own(alex, { action: 'employeeSubmitCorrection', date: alexRejected, time: '08:00', punchType: 'in', reason: 'Arrived early', submissionId: crypto.randomUUID() }).requestId;
+  admin({ action: 'adminUpdateCorrection', requestId: early, status: 'rejected', reviewNote: 'The recorded time is correct' });
+
+  // Pay: a raise from this month, a deduction and a bonus, reviewed overtime and published payslips.
+  setClock(lastMonth.slice(0, 8) + '25', '09:00');
+  admin({ action: 'adminSaveEmployee', employeeId: alex.employeeId, name: alex.name, email: alex.email, phone: alex.phone, deviceUUID, scheduleGroupId: alex.scheduleGroupId, monthlySalary: 5600, salaryEffectiveDate: thisMonth, reason: 'Annual raise' });
+  setClock(thisMonth, '10:00');
+  admin({ action: 'adminSaveMonthlyAdjustment', employeeId: alex.employeeId, ...monthOf(lastMonth), payAmount: -80, reason: 'Uniform deduction' });
+  for (const person of [alex, jamie, taylor]) admin({ action: 'adminSaveMonthlyAdjustment', employeeId: person.employeeId, ...monthOf(thisMonth), payAmount: 150, reason: 'Performance bonus' });
+  const report = (person, date) => admin({ action: 'adminGetMonthlyReport', employeeId: person.employeeId, ...monthOf(date) });
+  for (const [date, status, reason] of [[overtime[0], 'approved', 'Release night'], [overtime[1], 'rejected', 'Not requested in advance']]) {
+    const day = report(taylor, date).report.days.find(item => item.date === date);
+    admin({ action: 'adminReviewOvertime', employeeId: taylor.employeeId, ...monthOf(date), date, revision: day.overtime.revision, status, reason });
   }
-  leave(people[0], pendingDate, 'personal', 'Family appointment — pending review');
-  const approved = leave(people[1], approvedDate, 'sick', 'Medical appointment', sampleProof());
-  post({ action: 'adminUpdateLeaveStatus', token, requestId: approved, status: 'approved', reviewNote: 'Demo medical proof reviewed' });
-  post({ action: 'employeeSubmitCorrection', deviceUUID: people[0].deviceUUID, employeeToken: gas.createEmployeeSession_(people[0], people[0].deviceUUID).token, date: pendingDate, time: '09:00', punchType: 'in', reason: 'Forgot to clock in — pending review', submissionId: crypto.randomUUID() });
-  for (const person of people) post({ action: 'adminSaveMonthlyAdjustment', token, employeeId: person.employeeId, year, month, payAmount: 150, reason: 'Demo performance bonus' });
-  post({ action: 'adminLogout', token });
+  for (const date of [start, lastMonth]) admin({ action: 'adminPublishPayslip', employeeId: alex.employeeId, ...monthOf(date), revision: report(alex, date).payslipRevision });
+  admin({ action: 'adminDeleteEmployee', employeeId: farah.employeeId });
+  clock.now = realNow;
+  admin({ action: 'adminSaveEmployee', name: 'Casey Wong', deviceUUID: '', monthlySalary: 3800, scheduleGroupId: groups.daily.groupId, email: 'casey@example.com', phone: '+60 12 555 0180', reason: 'Demo hire' });
+
   for (const key of Object.keys(state.properties)) {
-    if (key.startsWith('TAPIN_EMPLOYEE_SESSION_')) delete state.properties[key];
+    if (key.startsWith('TAPIN_EMPLOYEE_SESSION_') || key === 'TAPIN_ADMIN_SESSIONS_JSON' || key === 'TAPIN_REQUEST_NONCES_JSON') delete state.properties[key];
   }
   state.clockMs = clock.now;
   state.initialized = true;
