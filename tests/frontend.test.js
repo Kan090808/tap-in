@@ -835,6 +835,19 @@ test('loading People pairs the list with live status and survives a failed statu
   assert.deepEqual([...a.run('calls')], ['adminGetEmployees:archived'], 'archived people have no live status to fetch');
 });
 
+test('the People list appears before live status, and each thing is asked for once', async () => {
+  const a = peopleApp([]);
+  a.run('var calls=[],answerToday;postToBackend=p=>{calls.push(p.action);if(p.action==="adminGetToday")return new Promise(r=>{answerToday=r});return Promise.resolve(p.action==="adminGetEmployees"?{employees:[{employeeId:"e1",name:"Alex",phone:"123",status:"active"}]}:{groups:[{groupId:"g",name:"G",days:[]}]})}');
+  a.run('var opening=loadAdminView("employees")');
+  await tick();
+  const detail = () => a.elements.get('people-list').children[0].children[0].children[2].textContent;
+  assert.equal(detail(), '123', 'the list does not wait for live status');
+  assert.deepEqual([...a.run('calls')].filter(name => name !== 'adminGetRequests').sort(), ['adminGetEmployees', 'adminGetScheduleGroups', 'adminGetToday']);
+  a.run('answerToday({people:[{employeeId:"e1",state:"done"}]})');
+  await a.run('opening');
+  assert.equal(detail(), 'Done for today');
+});
+
 test('the People filter chips reload the list and ignore unknown values', async () => {
   const a = peopleApp([]);
   a.run('scheduleGroups=[{groupId:"g"}];var seen=[];postToBackend=async p=>{seen.push(p.status||p.action);return {employees:[],people:[]}}');

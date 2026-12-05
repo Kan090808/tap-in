@@ -950,18 +950,24 @@ async function enterAdminPortal() {
   return loadAdminView(state.adminView);
 }
 
+// One schedule request, shared with the people list that waits for it.
+function loadPeopleAndSchedules() {
+  const schedules = loadSchedules();
+  return Promise.all([schedules, loadEmployees(schedules)]);
+}
+
 async function loadAdminView(view) {
   const loaders = {
     today: loadAdminToday,
     more: function () { return Promise.resolve(); },
     person: function () { return Promise.resolve(); },
     "schedule-edit": function () { return Promise.resolve(); },
-    employees: function () { return Promise.all([loadEmployees(), loadSchedules()]); },
+    employees: loadPeopleAndSchedules,
     config: loadConfig,
     logs: loadLogs,
     leaves: loadAdminRequests,
     calendar: function () { return loadAdminCalendar(true); },
-    schedules: function () { return Promise.all([loadEmployees(), loadSchedules()]); },
+    schedules: loadPeopleAndSchedules,
     corrections: loadAdminRequests,
     payroll: loadPayroll
   };
@@ -1767,21 +1773,22 @@ async function archivePerson() {
   }
 }
 
-async function loadEmployees() {
-  if (!scheduleGroups.length) await loadSchedules();
-  const data = await postToBackend({ action: "adminGetEmployees", token: getAdminToken(), status: state.peopleFilter });
+async function loadEmployees(schedules) {
+  const token = getAdminToken();
+  const people = postToBackend({ action: "adminGetEmployees", token: token, status: state.peopleFilter });
+  // Live status is asked for at the same time but never holds the list back. Without it, rows show contact details.
+  const status = state.peopleFilter === "archived" ? null
+    : postToBackend({ action: "adminGetToday", token: token }).catch(function () { return null; });
+  // A person's page needs the schedule groups, so the list waits for those.
+  const data = (await Promise.all([people, schedules || (scheduleGroups.length ? null : loadSchedules())]))[0];
   employees = data.employees || [];
   state.peopleStates = {};
-  if (state.peopleFilter !== "archived") {
-    try {
-      const today = await postToBackend({ action: "adminGetToday", token: getAdminToken() });
-      const serverMs = Date.parse(today.serverTime);
-      if (Number.isFinite(serverMs)) state.serverOffsetMs = serverMs - Date.now();
-      (today.people || []).forEach(function (person) { state.peopleStates[person.employeeId] = person; });
-    } catch (_error) {
-      // Without live status the list still works; rows fall back to contact details.
-    }
-  }
+  renderPeople();
+  const today = await status;
+  if (!today) return;
+  const serverMs = Date.parse(today.serverTime);
+  if (Number.isFinite(serverMs)) state.serverOffsetMs = serverMs - Date.now();
+  (today.people || []).forEach(function (person) { state.peopleStates[person.employeeId] = person; });
   renderPeople();
 }
 
