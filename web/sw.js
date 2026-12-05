@@ -1,4 +1,4 @@
-const CACHE_NAME = "tapin-v28";
+const CACHE_NAME = "tapin-v29";
 const ASSETS = [
   "./",
   "./index.html",
@@ -20,14 +20,15 @@ function isExcludedPath(pathname) {
   return EXCLUDED_CACHE_PATHS.some((path) => pathname.endsWith(path));
 }
 
-// Only our own Apps Script web app address may be remembered; any other backend (a local test server, say) stays network-only.
-const GAS_URL_PATTERN = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+// Only our own backend address may be remembered; any other backend (a local test server, say) stays network-only.
+// The setting keeps its old name, GAS_WEB_APP_URL, although it now points at Supabase.
+const BACKEND_URL_PATTERN = /^https:\/\/boxvimkiwivixnorvqrr\.supabase\.co\/functions\/v1\/api$/;
 
 function publicConfigFrom(config) {
   if (!config || typeof config !== "object") return null;
   const url = config.GAS_WEB_APP_URL;
   const demoOnly = config.DEMO_MODE === true && url === "";
-  if (!demoOnly && !(typeof url === "string" && GAS_URL_PATTERN.test(url))) return null;
+  if (!demoOnly && !(typeof url === "string" && BACKEND_URL_PATTERN.test(url))) return null;
   const result = {
     GAS_WEB_APP_URL: url,
     DEFAULT_OFFICE_STATIC_IP: String(config.DEFAULT_OFFICE_STATIC_IP || "203.0.113.10"),

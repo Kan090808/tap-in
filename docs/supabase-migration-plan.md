@@ -10,7 +10,7 @@ There is an existing authentication discrepancy: `attendance-rules.md` permits b
 
 ## Confirmed scope
 
-- Supabase Free, Singapore (`ap-southeast-1`): PostgreSQL, Edge Functions, and private Storage. No paid upgrade or additional billed service without an owner decision.
+- Supabase Free, Tokyo (`ap-northeast-1`, chosen over Singapore by the owner on 2026-12-05): PostgreSQL, Edge Functions, and private Storage. No paid upgrade or additional billed service without an owner decision.
 - Up to 50 employees, with approximately 10 employees punching in one minute. Users are mainly in Malaysia; no country-only storage requirement was specified.
 - Preserve the existing website, login experience, device binding, English website copy, and attendance/payroll workflows. Retain the browser-only Demo without real customer data or production credentials.
 - Migrate the entire production API, persistent configuration, business history, credential records, and existing leave evidence. Do not leave a production Apps Script or Drive file-read dependency behind.
@@ -52,13 +52,13 @@ The following are record families to migrate, not a mandate to copy spreadsheet 
 
 Preserve existing immutable IDs. When a source lacks a stable ID, create a deterministic import identity tied to the frozen source export and store its provenance. Rerunning the same import must not duplicate records or files. Do not regenerate overtime fingerprints in a way that makes unchanged approved overtime pending merely because the storage representation changed; compare decisions and input normalization against the old report.
 
-Keep UTC instants and UTC+08:00 business-date behavior distinct. Singapore hosting does not change the business time zone. Preserve cross-midnight and month-boundary Shift attribution, including punches outside a selected month needed to close its Shifts. Do not recompute historical records using the migration machine's local time zone.
+Keep UTC instants and UTC+08:00 business-date behavior distinct. The hosting region does not change the business time zone. Preserve cross-midnight and month-boundary Shift attribution, including punches outside a selected month needed to close its Shifts. Do not recompute historical records using the migration machine's local time zone.
 
 ### Credentials and access
 
-Selecting Supabase does not automatically migrate the application to Supabase Auth or introduce email-based employee login. Current employee credentials use `scrypt-sha256-v1`; administrator verification uses the stored salt and SHA-256 hash (`gas/EmployeeAuth.gs`, `gas/Code.gs`). Export and handle these records as secrets, implement verification in the new backend, and prove existing passwords including whitespace work without plaintext access or a blanket password reset. This is the target credential implementation, not an ongoing bridge to Apps Script. Do not weaken hashing to fit a free runtime limit.
+Selecting Supabase does not move the application to Supabase Auth or introduce email-based employee login. Decided by the owner on 2026-12-05: existing passwords are not migrated. Each employee sets a new password on their registered device the first time they use the new system, and the administrator account is created again with `scripts/set-admin.py`. New employee passwords use `scrypt-sha256-v1`. Do not weaken hashing to fit a free runtime limit.
 
-Plan to expire old sessions at cutover and have users sign in again with their existing passwords; do not require employees to rebind their devices. Preserve active lockout protection through the handoff, and ensure old session tokens cannot authenticate to the new API. Preserve the protection against replaying requests around the cutover boundary. No old mutable session store remains authoritative after release.
+Old sessions and login lockouts are not carried over. Employees do not need to rebind their devices. No old session store remains authoritative after release.
 
 Keep credential records, session state, and privileged SQL functions outside browser-accessible schemas or permissions. The backend must validate administrator or employee identity and device ownership on every protected operation. Restrict any exposed database tables with RLS and least-privilege grants; using a service credential bypasses RLS, so backend authorization remains mandatory. No service-role key, database password, migration export, or backup key may enter static assets, the Demo, repository history, or public logs.
 
@@ -100,7 +100,7 @@ Use an isolated dataset or authorized, access-controlled production copy. Run th
 | Area | Required observable result |
 | --- | --- |
 | Import integrity | Counts and stable IDs reconcile for every record family; statuses, actors, ordering, timestamps and histories match. Every evidence file matches its manifest checksum, type and association. Repeating import creates no duplicates. |
-| Authentication | Existing employee and administrator passwords work; whitespace behavior is preserved. Device-only/expired sessions cannot invoke protected operations. Wrong-password throttling, logout, archive, rebinding and administrator password reset revoke the intended access without affecting other employees. |
+| Authentication | A bound device with no password is asked to set one; whitespace is preserved. Device-only/expired sessions cannot invoke protected operations. Wrong-password throttling, logout, archive, rebinding and administrator password reset revoke the intended access without affecting other employees. |
 | Authorization | An employee cannot read or change another employee's records or Payslips by changing IDs. An employee cannot review requests, publish pay or retrieve administrator-only evidence. Direct table/bucket requests without appropriate authorization fail. |
 | Concurrent punching | Exercise 10 employees within one minute plus two simultaneous attempts for one employee. Valid committed punches remain distinct; duplicate/conflicting attempts do not create consecutive invalid directions. Simulate a lost response after commit and verify the UI reconciles without duplicating the punch. |
 | Shifts and location | Overnight/month-end Shifts stay on their start day; the state remains open through exactly 24 hours and becomes missing strictly afterward. The 16-hour schedule limit remains distinct. Coordinates take precedence, IP is fallback, and neither proof being available produces no false success. |
@@ -117,7 +117,7 @@ Use an isolated dataset or authorized, access-controlled production copy. Run th
 2. Enforce maintenance on the old backend, not only in the website. Stop all writes, including direct endpoint calls, old installed PWAs, password/session mutations, scheduled writers, and manual Sheet edits. Drain in-flight writes before capturing the final snapshot; record the freeze time.
 3. Export and encrypt the frozen Sheets, relevant Script Properties and Drive evidence with checksums and versions. Confirm the final source snapshot is complete. The live old system stays write-disabled.
 4. Import the frozen data and private objects into the prepared target. Run full reconciliation and representative report/publication comparisons. Any unexplained difference blocks opening writes.
-5. Deploy the matching frontend/backend configuration and cache update; invalidate old sessions while preserving Device IDs and passwords. Verify privileged and employee flows while general user writes remain blocked.
+5. Deploy the matching frontend/backend configuration and cache update; invalidate old sessions while preserving Device IDs. Verify privileged and employee flows while general user writes remain blocked.
 6. Open writes only on the new backend, record the first new committed write, and confirm real committed punch, private evidence and published Payslip access. Keep old endpoints write-disabled even for stale clients. Remove obsolete production deployments/integrations after successful acceptance without deleting the recovery snapshot prematurely.
 7. Complete the production operating documentation and handover, including usage checks, pause/resume, and custody of the cutover export and its key. Record observed acceptance results separately from this plan.
 

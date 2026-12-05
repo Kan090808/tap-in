@@ -1,6 +1,6 @@
 # Move the attendance backend and private attachments to Supabase
 
-Accepted on 2026-11-20, with ongoing backups removed from scope by the owner on 2026-12-05; implementation and deployment have not started. Replace Google Sheets and Apps Script with Supabase PostgreSQL, Edge Functions, and private Storage in Singapore (`ap-southeast-1`), preserving the website's existing workflows. Supabase is preferred because the agreed migration includes private leave evidence as well as relational attendance and payroll records, and one platform covers both without enabling a separate usage-billed storage subscription.
+Accepted on 2026-11-20, with ongoing backups removed from scope by the owner on 2026-12-05; implementation and deployment have not started. Replace Google Sheets and Apps Script with Supabase PostgreSQL, Edge Functions, and private Storage in Tokyo (`ap-northeast-1`; the owner chose it over Singapore on 2026-12-05), preserving the website's existing workflows. Supabase is preferred because the agreed migration includes private leave evidence as well as relational attendance and payroll records, and one platform covers both without enabling a separate usage-billed storage subscription.
 
 ## Agreed boundaries
 
@@ -27,7 +27,7 @@ The published Free plan currently includes a 500 MB database, 1 GB of file stora
 
 The Free plan has no included automatic database backups. The owner accepts that data lost or damaged after cutover, including evidence files, may be unrecoverable. Upgrading afterwards does not recover it: paid daily database backups only protect from when they exist, keep a limited window, and never include Storage object bytes. The one-time encrypted export taken at cutover preserves pre-cutover data only.
 
-Choosing Supabase does not itself choose Supabase Auth or change employee sign-in to email. Existing password verification, device binding, administrator access, session revocation, and login throttling must be accounted for explicitly. No domain term changes are needed in `CONTEXT.md`; the glossary remains implementation-independent.
+Choosing Supabase does not itself choose Supabase Auth or change employee sign-in to email. Existing password verification, device binding, administrator access, session revocation, and login throttling must be accounted for explicitly. No domain term changes are needed in `CONTEXT.md`; the glossary remains implementation-independent. Decided on 2026-12-05: passwords are not migrated; employees set new ones on their bound devices and the administrator account is created again.
 
 See the [migration and acceptance plan](../supabase-migration-plan.md) for prerequisites, data preservation, cutover, and release gates. Existing Apps Script deployment instructions describe the current system until the new backend is actually released.
 

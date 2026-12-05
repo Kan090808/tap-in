@@ -105,7 +105,7 @@ window.TAPIN_CONFIG = {
 
 The page has two modes, switched from the top-left of every screen: **PRD** talks to the real backend (the default), **Demo** runs entirely in the browser with sample data. The choice is remembered per browser (`tapin_mode`) and each mode keeps its own sign-in, so switching never signs anyone out of the other side. A config with `DEMO_MODE: true` and an empty `GAS_WEB_APP_URL` is a demo-only build and shows no switch.
 
-`connect-src` in the page's Content-Security-Policy must keep allowing `api.ipify.org`, `api64.ipify.org` and `script.google.com` / `script.googleusercontent.com`, or every real punch fails; a test guards this.
+`GAS_WEB_APP_URL` now holds the Supabase Edge Function address. `connect-src` in the page's Content-Security-Policy must keep allowing `api.ipify.org`, `api64.ipify.org` and the Supabase project host, or every real punch fails; the service worker only remembers that same address. Tests guard both.
 
 ## Coding Conventions
 

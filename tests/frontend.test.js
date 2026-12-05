@@ -1162,12 +1162,12 @@ test('the admin sign-in offers a way back to the employee clock-in screen', () =
   assert.equal(/role=admin/.test(login), false, 'the way back must not carry the admin role');
 });
 
-test('the page may reach the public IP lookup and Apps Script, and nothing else outside its own origin', () => {
+test('the page may reach the public IP lookup and the backend, and nothing else outside its own origin', () => {
   const html = fs.readFileSync('web/index.html', 'utf8');
   const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/)[1];
   const connect = policy.split(';').map(part => part.trim()).find(part => part.startsWith('connect-src')).split(/\s+/).slice(1);
-  // The demo once narrowed this to 'self' alone, which silently broke every real punch and every Apps Script call.
-  assert.deepEqual(connect.sort(), ["'self'", 'https://api.ipify.org', 'https://api64.ipify.org', 'https://script.google.com', 'https://script.googleusercontent.com'].sort());
+  // The demo once narrowed this to 'self' alone, which silently broke every real punch and every backend call.
+  assert.deepEqual(connect.sort(), ["'self'", 'https://api.ipify.org', 'https://api64.ipify.org', 'https://boxvimkiwivixnorvqrr.supabase.co'].sort());
   assert.equal(/\*|http:\/\//.test(connect.join(' ')), false, 'no wildcards and no plain-http hosts');
   const source = fs.readFileSync('web/app.js', 'utf8');
   for (const endpoint of source.match(/https:\/\/api6?4?\.ipify\.org/g)) assert.ok(connect.includes(endpoint), endpoint + ' must be allowed by the policy');
@@ -1270,15 +1270,17 @@ test('the environment switch shows where you are, acts on a tap, and hides when 
   assert.equal(onlyBar.hidden, true);
 });
 
-test('the page ships on PRD with the production Apps Script address', () => {
+test('the page ships on PRD with the production backend address', () => {
   const config = fs.readFileSync('web/config.js', 'utf8');
   const parsed = JSON.parse(config.match(/window\.TAPIN_CONFIG\s*=\s*(\{[\s\S]*\})\s*;/)[1]);
   assert.equal(parsed.DEFAULT_MODE, 'prd');
-  assert.match(parsed.GAS_WEB_APP_URL, /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/);
+  assert.equal(parsed.GAS_WEB_APP_URL, BACKEND);
   assert.equal('DEMO_MODE' in parsed, false, 'the old always-demo flag must not come back');
   const html = fs.readFileSync('web/index.html', 'utf8');
   assert.ok(html.indexOf('id="mode-bar"') > html.indexOf('id="portal-app"') && html.indexOf('id="mode-bar"') < html.indexOf('id="demo-banner"'), 'the switch is the first thing in the page');
 });
+
+const BACKEND = 'https://boxvimkiwivixnorvqrr.supabase.co/functions/v1/api';
 
 function serviceWorker() {
   const calls = { put: [], deleted: [] };
@@ -1293,14 +1295,13 @@ function serviceWorker() {
   return { context, calls, load: text => { context.fetch = async () => ({ ok: true, clone() { return { text: async () => text }; } }); return vm.runInContext('refreshConfig()', context); } };
 }
 
-const GAS = 'https://script.google.com/macros/s/AKfycbTest_123-abc/exec';
 
-test('the service worker remembers only a real Apps Script address and the public settings', async () => {
+test('the service worker remembers only the real backend address and the public settings', async () => {
   const sw = serviceWorker();
-  await sw.load('window.TAPIN_CONFIG = ' + JSON.stringify({ DEFAULT_MODE: 'prd', GAS_WEB_APP_URL: GAS, DEFAULT_OFFICE_STATIC_IP: '1.2.3.4', MAX_GPS_ACCURACY_METERS: 90, SECRET: 'must-not-be-cached' }) + ';');
+  await sw.load('window.TAPIN_CONFIG = ' + JSON.stringify({ DEFAULT_MODE: 'prd', GAS_WEB_APP_URL: BACKEND, DEFAULT_OFFICE_STATIC_IP: '1.2.3.4', MAX_GPS_ACCURACY_METERS: 90, SECRET: 'must-not-be-cached' }) + ';');
   assert.equal(sw.calls.put.length, 1);
   const remembered = JSON.parse(sw.calls.put[0][1].replace(/^window\.TAPIN_CONFIG = /, '').replace(/;\s*$/, ''));
-  assert.deepEqual(remembered, { GAS_WEB_APP_URL: GAS, DEFAULT_OFFICE_STATIC_IP: '1.2.3.4', MAX_GPS_ACCURACY_METERS: 90, DEFAULT_MODE: 'prd' });
+  assert.deepEqual(remembered, { GAS_WEB_APP_URL: BACKEND, DEFAULT_OFFICE_STATIC_IP: '1.2.3.4', MAX_GPS_ACCURACY_METERS: 90, DEFAULT_MODE: 'prd' });
 });
 
 test('the service worker keeps a demo-only config working offline', async () => {
@@ -1310,8 +1311,8 @@ test('the service worker keeps a demo-only config working offline', async () => 
   assert.match(sw.calls.put[0][1], /"DEMO_MODE":true/);
 });
 
-test('the service worker never remembers a backend that is not the real Apps Script', async () => {
-  for (const url of ['http://localhost:8081/api', 'https://script.google.com.evil.test/macros/s/x/exec', 'https://script.google.com/macros/s/x/exec/../../evil', 'https://example.com/exec']) {
+test('the service worker never remembers a backend that is not the real one', async () => {
+  for (const url of ['http://localhost:8081/api', BACKEND + '.evil.test', BACKEND + '/../../evil', 'https://other.supabase.co/functions/v1/api']) {
     const sw = serviceWorker();
     await sw.load('window.TAPIN_CONFIG = ' + JSON.stringify({ GAS_WEB_APP_URL: url }) + ';');
     assert.equal(sw.calls.put.length, 0, url);
